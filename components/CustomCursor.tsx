@@ -20,7 +20,7 @@ export default function CustomCursor() {
     ring.style.opacity = '0';
 
     let mx = -999, my = -999, rx = -999, ry = -999;
-    let rafId: number;
+    let rafId = 0;
     let visible = false;
 
     const onMove = (e: MouseEvent) => {
@@ -32,19 +32,23 @@ export default function CustomCursor() {
         ring.style.opacity = '1';
       }
       dot.style.transform = `translate(${mx - 4}px,${my - 4}px)`;
+      if (!rafId && !prefersReduced) rafId = requestAnimationFrame(animate);
     };
 
+    // The ring eases after the pointer and the loop sleeps once it has
+    // caught up, so a still mouse costs no frames (the desk hero needs them).
     const animate = () => {
-      if (!prefersReduced) {
-        rx += (mx - rx) * 0.12;
-        ry += (my - ry) * 0.12;
-        ring.style.transform = `translate(${rx - 20}px,${ry - 20}px)`;
-      }
-      rafId = requestAnimationFrame(animate);
+      rx += (mx - rx) * 0.12;
+      ry += (my - ry) * 0.12;
+      if (Math.abs(mx - rx) < 0.1 && Math.abs(my - ry) < 0.1) {
+        rx = mx;
+        ry = my;
+        rafId = 0;
+      } else rafId = requestAnimationFrame(animate);
+      ring.style.transform = `translate(${rx - 20}px,${ry - 20}px)`;
     };
 
     document.addEventListener('mousemove', onMove, { passive: true });
-    rafId = requestAnimationFrame(animate);
 
     // Use event delegation — one listener on document covers all elements
     // including those added later by lazy-loaded components

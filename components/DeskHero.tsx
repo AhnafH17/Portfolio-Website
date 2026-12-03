@@ -76,7 +76,6 @@ export default function DeskHero({
     setFailed(true);
     reportLoad({ phase: 'fallback' });
   }, [reportLoad]);
-  const downgradeQuality = useCallback(() => setQuality('light'), []);
 
   useEffect(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -88,7 +87,8 @@ export default function DeskHero({
       setFailed((previous) => previous || !available);
       setPhone(small.matches);
       setStaticDevice(preferences.static);
-      if (small.matches || preferences.light) downgradeQuality();
+      // The look is chosen once, before the canvas mounts (quality.ts).
+      setQuality(small.matches || preferences.light ? 'light' : 'full');
       if (reduced.matches || preferences.static || !available) reportLoad({ phase: 'fallback' });
     };
     sync();
@@ -109,7 +109,7 @@ export default function DeskHero({
       io.disconnect();
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [reportLoad, downgradeQuality]);
+  }, [reportLoad]);
   useEffect(() => {
     if (ready || skip || failed || staticDevice || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       root.current!.dataset.deskReady = 'true';
@@ -165,7 +165,8 @@ export default function DeskHero({
       const p = toBeat(pin, phone);
       progress.current = p;
       intro.current!.style.opacity = String(1 - ease((p - 0.073) / 0.055));
-      intro.current!.inert = p > 0.12;
+      // Only on change: setting it re-dirties the intro's style every frame.
+      if (intro.current!.inert !== p > 0.12) intro.current!.inert = p > 0.12;
       // The room darkens back as About rises over it.
       veil.current!.style.opacity = String(0.6 * ease((pin - overlap) / (1 - overlap)));
     };
@@ -240,7 +241,6 @@ export default function DeskHero({
               <Suspense fallback={null}>
                 <DeskCanvas
                   active={!ready || (visible && revealed)}
-                  ready={ready}
                   quality={quality}
                   progress={progress}
                   panels={panels}
@@ -250,7 +250,6 @@ export default function DeskHero({
                   onReady={onReady}
                   reportLoad={reportLoad}
                   onFailure={onFailure}
-                  onSlow={downgradeQuality}
                 />
               </Suspense>
             </DeskBoundary>

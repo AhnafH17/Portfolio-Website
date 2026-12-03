@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useAccent } from '@/lib/palette';
-import { DeskScreen, loadDeskThumbnails, screenLayout, type ScreenState, type Thumbs } from './screens';
+import { DeskScreen, loadDeskThumbnails, paintPoster, screenLayout, type ScreenState, type Thumbs } from './screens';
 import {
   ease,
   fitTour,
@@ -33,7 +33,7 @@ export interface DeskBindings {
  *  page is on screen: texture uploads, shader programs (compiled in
  *  parallel where the browser supports KHR_parallel_shader_compile) and
  *  two real frames. Runs while the preloader still covers the desk. */
-async function warmUp(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+async function warmUp(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): Promise<number> {
   const textures = new Set<THREE.Texture>();
   scene.traverse((o) => {
     const material = (o as THREE.Mesh).material;
@@ -47,6 +47,52 @@ async function warmUp(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE
   gl.render(scene, camera);
   await new Promise((done) => requestAnimationFrame(done));
   gl.render(scene, camera);
+  // The probe: a few full-scale frames timed to completion (reading a pixel
+  // waits for the GPU). FramePacer starts its moving scale from the best.
+  const context = gl.getContext();
+  const pixel = new Uint8Array(4);
+  const sync = () => context.readPixels(0, 0, 1, 1, context.RGBA, context.UNSIGNED_BYTE, pixel);
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) {
+    sync();
+    const start = performance.now();
+    gl.render(scene, camera);
+    sync();
+    best = Math.min(best, performance.now() - start);
+  }
+  return best;
+}
+
+/** Mean luminance (0-1) of a canvas: drives each screen's light. */
+function meanLuminance(canvas: HTMLCanvasElement) {
+  const meter = document.createElement('canvas');
+  meter.width = meter.height = 8;
+  const ctx = meter.getContext('2d')!;
+  ctx.drawImage(canvas, 0, 0, 8, 8);
+  const pixels = ctx.getImageData(0, 0, 8, 8).data;
+  let sum = 0;
+  for (let k = 0; k < pixels.length; k += 4) sum += 0.213 * pixels[k] + 0.715 * pixels[k + 1] + 0.072 * pixels[k + 2];
+  return sum / (64 * 255);
+}
+
+/** Pixels per layout unit along each monitor's top edge, from `pose`. */
+function unitScale(
+  displays: ReturnType<typeof measureDisplays>,
+  pose: { eye: THREE.Vector3; at: THREE.Vector3; fov: number },
+  width: number,
+  height: number,
+  phone: boolean
+) {
+  const cam = new THREE.PerspectiveCamera(pose.fov, width / height, 0.01, 50);
+  cam.position.copy(pose.eye);
+  cam.lookAt(pose.at);
+  cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+  return displays.map((d, i) => {
+    const a = d.tl.clone().project(cam),
+      b = d.tr.clone().project(cam);
+    return Math.hypot(((a.x - b.x) * width) / 2, ((a.y - b.y) * height) / 2) / screenLayout(i, phone).w;
+  });
 }
 
 function softGlow() {
@@ -69,6 +115,9 @@ function softGlow() {
 interface LiveScreen {
   screen: DeskScreen;
   texture: THREE.CanvasTexture;
+  /** The far-view layout (paintPoster), mixed in by `far`. */
+  poster: THREE.CanvasTexture;
+  far: { value: number };
   material: THREE.MeshBasicMaterial;
   /** Upload sources for patches: never uploaded themselves, so three
    *  copies them into the screen texture with texSubImage2D. */
@@ -111,8 +160,11 @@ export default function DeskModel({
   introStart,
   onReady,
   source,
-}: DeskBindings & { source: THREE.Group }) {
-  const { size, get, gl } = useThree();
+  probe,
+}: DeskBindings & { source: THREE.Group; probe: RefObject<number | null> }) {
+  const size = useThree((state) => state.size);
+  const get = useThree((state) => state.get);
+  const gl = useThree((state) => state.gl);
   const dpr = useThree((state) => state.viewport.dpr);
   const accent = useAccent();
   const phone = size.width <= 768;
@@ -209,12 +261,23 @@ export default function DeskModel({
     () => fitTour(prepared.scene, prepared.displays, size.width / size.height, phone),
     [prepared, size, phone]
   );
+  /** Distance LOD per monitor: the poster up to a little closer than the
+   *  opening view, the detailed UI from halfway to its hold onwards. */
+  const lod = useMemo(() => {
+    const opening = unitScale(prepared.displays, tour.hero, size.width, size.height, phone);
+    return opening.map((open, i) => {
+      const hold = unitScale(prepared.displays, tour.screens[i], size.width, size.height, phone)[i];
+      const from = open * 1.1;
+      return { from, to: Math.max(from * 1.3, open + (hold - open) * 0.5) };
+    });
+  }, [prepared, tour, size, phone]);
   const rigRef = useRef({ pose: pose(), corners: Array.from({ length: 4 }, () => new THREE.Vector3()) });
   const fill = useRef<THREE.HemisphereLight>(null);
   const lamp = useRef<THREE.PointLight>(null);
   const wallGlow = useRef<THREE.MeshBasicMaterial>(null);
   const lights = useRef<(THREE.RectAreaLight | null)[]>([]);
   const brightness = useRef<number[]>([1, 1, 1]);
+  const posterBrightness = useRef<number[]>([1, 1, 1]);
   const ready = useRef(false);
   const painted = useRef(false);
   /** Warm-up (see warmUp): nothing is drawn until it's done. */
@@ -313,27 +376,38 @@ export default function DeskModel({
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.flipY = false;
       texture.anisotropy = gl.capabilities.getMaxAnisotropy();
+      const posterCanvas = paintPoster(i, phone, Math.min(longSides[i], 1536), accent, assets.thumbs);
+      const poster = new THREE.CanvasTexture(posterCanvas);
+      poster.colorSpace = THREE.SRGBColorSpace;
+      poster.flipY = false;
+      poster.anisotropy = texture.anisotropy;
+      const far = { value: 1 };
       const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false, fog: false });
+      // Distance LOD: the poster and the detailed UI share the mesh and its
+      // UVs; `far` cross-fades between them (see animateScreens).
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uPoster = { value: poster };
+        shader.uniforms.uFar = far;
+        shader.fragmentShader =
+          'uniform sampler2D uPoster;\nuniform float uFar;\n' +
+          shader.fragmentShader.replace(
+            '#include <map_fragment>',
+            '#ifdef USE_MAP\n diffuseColor *= mix(texture2D(map, vMapUv), texture2D(uPoster, vMapUv), uFar);\n#endif'
+          );
+      };
       display.mesh.material = material;
-      const meter = document.createElement('canvas');
-      meter.width = meter.height = 8;
-      const ctx = meter.getContext('2d')!;
-      ctx.drawImage(screen.canvas, 0, 0, 8, 8);
-      const pixels = ctx.getImageData(0, 0, 8, 8).data;
-      let sum = 0;
-      for (let k = 0; k < pixels.length; k += 4) {
-        sum += 0.213 * pixels[k] + 0.715 * pixels[k + 1] + 0.072 * pixels[k + 2];
-      }
-      brightness.current[i] = sum / (64 * 255);
-      return { screen, texture, material, sources: new Map(), last: 0 };
+      brightness.current[i] = meanLuminance(screen.canvas);
+      posterBrightness.current[i] = meanLuminance(posterCanvas);
+      return { screen, texture, poster, far, material, sources: new Map(), last: 0 };
     });
     live.current = entries;
     painted.current = true;
     return () => {
       live.current = [];
-      entries.forEach(({ material, texture }) => {
+      entries.forEach(({ material, texture, poster }) => {
         material.dispose();
         texture.dispose();
+        poster.dispose();
       });
     };
   }, [assets, sizes, prepared, phone, accent, gl]);
@@ -355,8 +429,11 @@ export default function DeskModel({
       const hit = ray.intersectObjects(meshes, false)[0];
       if (!hit?.uv) return null;
       const index = meshes.indexOf(hit.object as THREE.Mesh);
-      const screen = live.current[index]?.screen;
-      if (!screen) return null;
+      const entry = live.current[index];
+      if (!entry) return null;
+      const { screen } = entry;
+      // The far-view poster has no cards: the whole screen leads to the hold.
+      if (entry.far.value > 0.5) return { index, target: -1 };
       return { index, target: screen.hit(hit.uv.x * screen.layout.w, hit.uv.y * screen.layout.h) };
     };
     // Controls layered over the stage keep their own clicks.
@@ -485,11 +562,28 @@ export default function DeskModel({
 
   const patchAt = useMemo(() => new THREE.Vector2(), []);
   const corner = useMemo(() => new THREE.Vector3(), []);
+  const topLeft = useMemo(() => new THREE.Vector3(), []);
+  const lastProgress = useRef(0);
+  const movedAt = useRef(-Infinity);
   /** Advance each monitor's UI: ~30 fps when it fills a good part of the
-   *  view, a few fps when small, nothing when off screen or still dark.
+   *  view, a few fps when small, nothing when off screen, still dark or
+   *  showing its far-view poster. While the camera moves only the monitor
+   *  in focus keeps its rate, and at most one monitor repaints per frame
+   *  (the most overdue), so uploads never stack up in one frame.
    *  Only the patches that changed are copied into the texture. */
-  const animateScreens = (cam: THREE.Camera, power: number[]) => {
+  const screenAreas = useRef<number[]>([0, 0, 0]);
+  const animateScreens = (cam: THREE.Camera, power: number[], near: number) => {
     const now = performance.now();
+    // In focus: the monitor whose hold is near, else the largest one.
+    const shown = screenAreas.current;
+    const focus = near >= 0 ? near : shown.indexOf(Math.max(...shown));
+    if (progress.current !== lastProgress.current) {
+      lastProgress.current = progress.current;
+      movedAt.current = now;
+    }
+    const moving = now - movedAt.current < 250;
+    const due: { entry: LiveScreen; state: ScreenState; late: number }[] = [];
+    const sizes = screenAreas.current;
     live.current.forEach((entry, i) => {
       const [pi, pt] = pointerHover.current;
       const [fi, ft] = focusHover.current;
@@ -497,7 +591,6 @@ export default function DeskModel({
       const hover = pi === i ? pt : fi === i ? ft : -1;
       const hoverChanged = hover !== state.hover;
       state.hover = hover;
-      if (power[i] < 0.05 && !hoverChanged) return;
       const d = modelRef.current.displays[i];
       let minX = Infinity,
         maxX = -Infinity,
@@ -506,17 +599,37 @@ export default function DeskModel({
         behind = false;
       for (const c of [d.tl, d.tr, d.br, d.bl]) {
         corner.copy(c).project(cam);
+        if (c === d.tl) topLeft.copy(corner);
         if (corner.z > 1) behind = true;
         minX = Math.min(minX, corner.x);
         maxX = Math.max(maxX, corner.x);
         minY = Math.min(minY, corner.y);
         maxY = Math.max(maxY, corner.y);
+        if (c === d.tr) {
+          const unit =
+            Math.hypot(((corner.x - topLeft.x) * size.width) / 2, ((corner.y - topLeft.y) * size.height) / 2) /
+            entry.screen.layout.w;
+          const { from, to } = lod[i];
+          entry.far.value = 1 - ease((unit - from) / (to - from));
+        }
       }
       const visible = !behind && maxX > -1 && minX < 1 && maxY > -1 && minY < 1;
       const area = ((Math.min(maxX, 1) - Math.max(minX, -1)) * (Math.min(maxY, 1) - Math.max(minY, -1))) / 4;
-      const fps = !visible ? 0 : area > 0.12 ? 30 : 8;
+      sizes[i] = visible ? area : 0;
+      if (power[i] < 0.05 && !hoverChanged) return;
+      // The detailed UI isn't on screen while the poster covers it.
+      if (entry.far.value > 0.999 && !hoverChanged) return;
+      let fps = !visible ? 0 : area > 0.12 ? 30 : 8;
+      if (moving && fps) fps = i === focus ? fps : 6;
       // Hover changes land on the next frame whatever the rate.
-      if (!hoverChanged && (!fps || now - entry.last < 1000 / fps - 4)) return;
+      if (hoverChanged) due.push({ entry, state, late: Infinity });
+      else if (fps && now - entry.last >= 1000 / fps - 4) due.push({ entry, state, late: (now - entry.last) * fps });
+    });
+    if (moving && due.length > 1) {
+      due.sort((a, b) => b.late - a.late);
+      due.length = due[0].late === Infinity ? due.filter((u) => u.late === Infinity).length : 1;
+    }
+    due.forEach(({ entry, state }) => {
       entry.last = now;
       const patches = entry.screen.update(now / 1000, state);
       patches.forEach((p, k) => {
@@ -595,7 +708,9 @@ export default function DeskModel({
       const exposure = Math.min(1, 0.22 + tourLight * 0.78 + active) * intro.screens[i];
       const material = model.displays[i].mesh.material as THREE.MeshBasicMaterial;
       material.color.setScalar(exposure);
-      if (l) l.intensity = (2 + brightness.current[i] * 16) * exposure * tourLight;
+      const far = live.current[i]?.far.value ?? 0;
+      const glow = THREE.MathUtils.lerp(brightness.current[i], posterBrightness.current[i], far);
+      if (l) l.intensity = (2 + glow * 16) * exposure * tourLight;
     });
 
     if (lastPanel.current !== panel) {
@@ -644,15 +759,18 @@ export default function DeskModel({
     if (settled && screenState.current[panel].arrived === null) {
       screenState.current[panel].arrived = performance.now() / 1000;
     }
-    animateScreens(cam, intro.screens);
+    animateScreens(cam, intro.screens, panel);
     if (painted.current && warm.current === 'idle') {
       warm.current = 'running';
       // The screens' first updates (canvas work, patch uploads) happen now.
-      animateScreens(cam, [1, 1, 1]);
+      animateScreens(cam, [1, 1, 1], panel);
       const done = () => {
         warm.current = 'done';
       };
-      warmUp(gl, world, cam).then(done, done);
+      warmUp(gl, world, cam).then((ms) => {
+        probe.current = ms;
+        done();
+      }, done);
     }
     if (warm.current === 'done' && !ready.current) {
       ready.current = true;

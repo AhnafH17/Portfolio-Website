@@ -1331,3 +1331,153 @@ export class DeskScreen {
     ctx.restore();
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Far view                                                            */
+/* ------------------------------------------------------------------ */
+
+/** The monitor seen from across the room: the category in large type, its
+ *  lead project's thumbnail and every project name, sized to read from the
+ *  opening view (~22 CSS px titles on a 1366 x 657 laptop). Same layout
+ *  units (and aspect) as the detailed UI, so the two cross-fade on one
+ *  mesh. Static: painted once. */
+export function paintPoster(index: number, phone: boolean, longSide: number, accent: Accent, thumbs: Thumbs | null) {
+  const { w, h } = screenLayout(index, phone);
+  const cat = CATEGORIES[index];
+  const S = longSide / Math.max(w, h);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * S);
+  canvas.height = Math.round(h * S);
+  const ctx = canvas.getContext('2d')!;
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  ctx.textBaseline = 'top';
+  const glow = rgbOf(accent.glow, accent.rgb);
+  ctx.fillStyle = INK.bg;
+  ctx.fillRect(0, 0, w, h);
+  const [gx, gy] = [[w * 0.92, h * 0.04], [w * 0.98, h * 0.02], [w * 0.95, h * 0.96]][index];
+  const bloom = ctx.createRadialGradient(gx, gy, 0, gx, gy, Math.max(w, h) * 0.7);
+  bloom.addColorStop(0, rgba(glow, 0.2));
+  bloom.addColorStop(0.45, rgba(glow, 0.06));
+  bloom.addColorStop(1, rgba(glow, 0));
+  ctx.fillStyle = bloom;
+  ctx.fillRect(0, 0, w, h);
+
+  const rows = (text: string, width: number) => {
+    const out: string[] = [];
+    let line = '';
+    for (const word of text.split(' ')) {
+      const next = line ? line + ' ' + word : word;
+      if (line && ctx.measureText(next).width > width) {
+        out.push(line);
+        line = word;
+      } else line = next;
+    }
+    out.push(line);
+    return out;
+  };
+  /** Largest size up to `max` at which `text` fits `width` in `lines` lines. */
+  const fitSize = (text: string, width: number, max: number, weight: number, lines: number) => {
+    let size = max;
+    for (; size > max * 0.45; size *= 0.97) {
+      font(ctx, size, weight);
+      if (rows(text, width).length <= lines && text.split(' ').every((word) => ctx.measureText(word).width <= width)) break;
+    }
+    return size;
+  };
+  const write = (text: string, x: number, y: number, width: number, max: number, weight: number, color: string, lines: number, lead = 1.08) => {
+    const size = fitSize(text, width, max, weight, lines);
+    font(ctx, size, weight);
+    ctx.fillStyle = color;
+    const out = rows(text, width).slice(0, lines);
+    out.forEach((row, i) => ctx.fillText(row, x, y + i * size * lead));
+    return y + out.length * size * lead;
+  };
+  const lead = cat.projects[0];
+  /** The lead project's thumbnail, its name over a shade at the bottom. */
+  const feature = (box: Rect, nameSize: number) => {
+    const radius = Math.min(box.w, box.h) * 0.06;
+    ctx.save();
+    shape(ctx, box.x, box.y, box.w, box.h, radius);
+    ctx.clip();
+    ctx.fillStyle = '#12141b';
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+    thumbs?.draw(ctx, lead, box);
+    const shade = ctx.createLinearGradient(0, box.y, 0, box.y + box.h);
+    shade.addColorStop(0, 'rgba(7,8,11,0)');
+    shade.addColorStop(0.5, 'rgba(7,8,11,0.1)');
+    shade.addColorStop(1, 'rgba(7,8,11,0.9)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(box.x, box.y, box.w, box.h);
+    ctx.restore();
+    shape(ctx, box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1, radius - 0.5);
+    ctx.strokeStyle = rgba(glow, 0.45);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    const inset = nameSize * 0.6;
+    const size = fitSize(projectData[lead].title, box.w - inset * 2, nameSize, 600, 1);
+    font(ctx, size, 600);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(projectData[lead].title, box.x + inset, box.y + box.h - inset - size);
+  };
+  /** Every project name, the lead one marked in the accent. */
+  const names = (x: number, y: number, width: number, size: number, gap: number) => {
+    cat.projects.forEach((key, i) => {
+      const ty = y + i * (size + gap);
+      ctx.fillStyle = i === 0 ? accent.glow : INK.faint;
+      ctx.fillRect(x, ty + size * 0.18, size * 0.14, size * 0.72);
+      const fitted = fitSize(projectData[key].title, width - size * 0.6, size, 600, 1);
+      font(ctx, fitted, 600);
+      ctx.fillStyle = i === 0 ? INK.text : INK.soft;
+      ctx.fillText(projectData[key].title, x + size * 0.6, ty + (size - fitted) / 2);
+    });
+    return y + cat.projects.length * (size + gap);
+  };
+
+  if (h > w) {
+    // Portrait: title, the lead thumbnail, then the list.
+    const pad = w * 0.07;
+    const width = w - pad * 2;
+    ctx.fillStyle = accent.glow;
+    ctx.fillRect(pad, pad, w * 0.12, w * 0.014);
+    let y = pad + w * 0.05;
+    y = write(cat.title, pad, y, width, w * 0.085, 500, INK.soft, 1, 1.25);
+    y = write(cat.titleBold, pad, y, width, w * 0.165, 600, INK.text, 2) + w * 0.05;
+    const listSize = w * 0.068,
+      gap = w * 0.03;
+    const listH = cat.projects.length * (listSize + gap);
+    const tileH = Math.min(width * 0.62, h - pad - listH - w * 0.05 - y);
+    feature({ x: pad, y, w: width, h: tileH }, w * 0.075);
+    names(pad, y + tileH + w * 0.05, width, listSize, gap);
+  } else if (index === 2) {
+    // The tower stands in front of this monitor's right quarter from the
+    // opening view, so everything sits in the left three quarters: the
+    // title across, then the lead thumbnail beside the list.
+    const pad = h * 0.07;
+    const right = w * 0.74;
+    ctx.fillStyle = accent.glow;
+    ctx.fillRect(pad, pad, h * 0.11, h * 0.016);
+    let y = pad + h * 0.05;
+    y = write(cat.title, pad, y, right - pad, h * 0.085, 500, INK.soft, 1, 1.25);
+    y = write(cat.titleBold, pad, y, right - pad, h * 0.19, 600, INK.text, 1) + h * 0.05;
+    const tileW = Math.min((right - pad) * 0.5, (h - pad - y) * 1.5);
+    feature({ x: pad, y, w: tileW, h: h - pad - y }, h * 0.07);
+    const gap = h * 0.025;
+    const listSize = Math.min(h * 0.07, (h - pad - y) / cat.projects.length - gap);
+    names(pad + tileW + pad * 0.8, y + h * 0.01, right - pad * 1.8 - tileW, listSize, gap);
+  } else {
+    // Landscape: title and list on the left, the lead thumbnail on the right.
+    const pad = h * 0.07;
+    const split = w * 0.53;
+    const width = split - pad * 1.5;
+    ctx.fillStyle = accent.glow;
+    ctx.fillRect(pad, pad, h * 0.11, h * 0.016);
+    let y = pad + h * 0.05;
+    y = write(cat.title, pad, y, width, h * 0.085, 500, INK.soft, 1, 1.25);
+    y = write(cat.titleBold, pad, y, width, h * 0.19, 600, INK.text, 2) + h * 0.05;
+    const gap = h * 0.025;
+    const listSize = Math.min(h * 0.07, (h - pad - y) / cat.projects.length - gap);
+    names(pad, y, width, listSize, gap);
+    feature({ x: split, y: pad, w: w - split - pad, h: h - pad * 2 }, h * 0.075);
+  }
+  return canvas;
+}

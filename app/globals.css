@@ -2550,3 +2550,6 @@ footer span{color:var(--accent-glow)}
   .dh-actions{left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));gap:.5rem}
   .dh-actions > *{flex:1 1 0;justify-content:center;white-space:nowrap}
 }
+
+/* Sections off screen hold their CSS animations (set in app/page.tsx). */
+[data-offscreen] *,[data-offscreen] *::before,[data-offscreen] *::after{animation-play-state:paused!important}

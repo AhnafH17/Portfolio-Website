@@ -100,6 +100,18 @@ export default function Home() {
     };
   }, [mounted]);
 
+  // Sections off screen hold their CSS animations (data-offscreen, see
+  // globals.css): their infinite glows and pulses otherwise cost style,
+  // layout and paint on every frame of the desk tour.
+  useEffect(() => {
+    if (mounted === 0) return;
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) entry.target.toggleAttribute('data-offscreen', !entry.isIntersecting);
+    }, { rootMargin: '200px 0px' });
+    document.querySelectorAll('main > :not(#hero), footer').forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [mounted]);
+
   // Let the hero finish downloading and painting before fetching the next scenes.
   useEffect(() => {
     if (!preloaderGone) return;

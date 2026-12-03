@@ -86,22 +86,70 @@ export const isPortrait = (aspect: number) => aspect < 0.9;
 /** The phone camera direction is used at or below this width (CSS px). */
 export const PHONE_MAX_WIDTH = 768;
 
+/** The camera, looking along `direction`, that shows `boxes` as large as
+ *  they fit in `region` ([x0, x1, y0, y1] in NDC, y up), centred in it.
+ *  The distance is solved for the projected bounds (perspective counted),
+ *  then the view offset moves them into the region. */
+export function fittedView(boxes: Box[], aspect: number, direction: Vec3, region: [number, number, number, number]): HeroPose {
+  const start = framedRoom(boxes, aspect, direction, 1, 1);
+  const { at } = start;
+  const dir = unit(direction);
+  const bounds = (distance: number) => {
+    const pose = { eye: [at[0] + dir[0] * distance, at[1] + dir[1] * distance, at[2] + dir[2] * distance] as Vec3, at, fov: HERO_FOV, shiftX: 0, shiftY: 0 };
+    const project = projector(pose, 2 * aspect, 2);
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [lo, hi] of boxes)
+      for (const x of [lo[0], hi[0]])
+        for (const y of [lo[1], hi[1]])
+          for (const z of [lo[2], hi[2]]) {
+            const [px, py] = project(x, y, z);
+            const nx = px / aspect - 1,
+              ny = 1 - py;
+            b[0] = Math.min(b[0], nx);
+            b[1] = Math.min(b[1], ny);
+            b[2] = Math.max(b[2], nx);
+            b[3] = Math.max(b[3], ny);
+          }
+    return b;
+  };
+  let distance = Math.hypot(start.eye[0] - at[0], start.eye[1] - at[1], start.eye[2] - at[2]);
+  for (let i = 0; i < 8; i++) {
+    const b = bounds(distance);
+    distance /= Math.min((region[1] - region[0]) / (b[2] - b[0]), (region[3] - region[2]) / (b[3] - b[1]));
+  }
+  const b = bounds(distance);
+  return {
+    eye: [at[0] + dir[0] * distance, at[1] + dir[1] * distance, at[2] + dir[2] * distance],
+    at,
+    fov: HERO_FOV,
+    shiftX: (region[0] + region[1]) / 2 - (b[0] + b[2]) / 2,
+    shiftY: (region[2] + region[3]) / 2 - (b[1] + b[3]) / 2,
+  };
+}
+
+/** Where the wide opening view puts the monitors, desk top and tower (NDC):
+ *  right of the name (the heading ends at 39% of the width; its letters at
+ *  ~32%), under the navbar, above the bottom-right actions. */
+const WIDE_REGION: [number, number, number, number] = [-0.27, 0.94, -0.66, 0.76];
+
 /** The opening view of the desk. `furniture` holds the boxes named in
- *  FURNITURE, in that order. Wide displays compose around the desk surface
- *  and upper chair (the chair base can run below the frame, like the
- *  foreground of a photograph); on tall screens the three monitors span the
- *  width under the name, and the desk and figure follow below. */
+ *  FURNITURE, in that order. Wide displays fit the whole working setup
+ *  (the three monitors, the tower and the desk top) as large as it goes in
+ *  the space the hero text leaves, seen from a little above so the hood
+ *  doesn't hide the portrait monitor; the chair and figure run below the
+ *  frame like the foreground of a photograph. On tall screens the three
+ *  monitors span the width under the name, and the desk and figure follow
+ *  below. */
 export function heroPose(furniture: Box[], aspect: number, phone: boolean): HeroPose {
-  const portrait = isPortrait(aspect);
-  return framedRoom(
-    portrait ? furniture.slice(3, 6) : above(furniture, 0.27),
-    aspect,
-    [phone ? 0.055 : 0.3, phone ? 0.47 : 0.32, 1],
-    portrait ? 0.95 : 0.7,
-    portrait ? 4 : 0.98,
-    portrait ? 0 : 0.29,
-    portrait ? -0.14 : -0.03
-  );
+  if (isPortrait(aspect))
+    return framedRoom(furniture.slice(3, 6), aspect, [phone ? 0.055 : 0.3, phone ? 0.47 : 0.32, 1], 0.95, 4, 0, -0.14);
+  const [desk, , , left, centre, right, tower] = furniture;
+  const surface = centre[0][1];
+  const top: Box = [
+    [desk[0][0], surface - 0.04, desk[0][2]],
+    [desk[1][0], surface, desk[1][2]],
+  ];
+  return fittedView([left, centre, right, tower, top], aspect, [0.3, 0.36, 1], WIDE_REGION);
 }
 
 /** Project world points to CSS pixels of a `width` x `height` view, exactly
