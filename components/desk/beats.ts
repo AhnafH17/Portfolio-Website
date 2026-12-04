@@ -1,21 +1,11 @@
 import { Box3, MathUtils, Mesh, Object3D, Vector3 } from 'three';
 import { CATEGORIES } from './screens';
 import { above, framedRoom, FURNITURE, heroPose, isPortrait, panelTransform, type Box, type HeroPose } from './heroPose';
-import { ABOUT_RISE, BEAT_SCREENS, ease, HOLDS } from './timeline';
+import { ease, TOUR_START, type Timeline } from './timeline';
 
 // The timing lives in timeline.ts and the camera maths in heroPose.ts (no
 // three.js there, for the page's first bundle and the preloader).
-export {
-  ABOUT_RISE,
-  aboutOverlapStart,
-  ease,
-  FIRST_WORK,
-  HOLDS,
-  introAt,
-  toBeat,
-  toPin,
-  tourScreens,
-} from './timeline';
+export { ease, introAt, tourTimeline, type Timeline } from './timeline';
 export { panelTransform };
 
 const UP = new Vector3(0, 1, 0);
@@ -83,7 +73,7 @@ export function pose(): Pose {
 const toBox = (b: Box3): Box => [b.min.toArray(), b.max.toArray()];
 const toPose = (p: HeroPose): Pose => ({ ...p, eye: new Vector3(...p.eye), at: new Vector3(...p.at) });
 
-export function fitTour(scene: Object3D, displays: Display[], aspect: number, phone: boolean) {
+export function fitTour(scene: Object3D, displays: Display[], aspect: number, phone: boolean, timeline: Timeline) {
   const bounds = (name: string) => new Box3().setFromObject(scene.getObjectByName(name)!, true);
   const furniture = FURNITURE.map(bounds);
   const portrait = isPortrait(aspect);
@@ -118,8 +108,8 @@ export function fitTour(scene: Object3D, displays: Display[], aspect: number, ph
   );
   // The pull-back ends with About three quarters up: its heading is already
   // on screen while the camera settles.
-  const rise = 1 / BEAT_SCREENS(phone);
-  return { hero, screens, wide, shoulder, pullEnd: ABOUT_RISE + rise * 0.72, riseEnd: ABOUT_RISE + rise, arc: displays[1].width * 0.31 };
+  const { aboutRise } = timeline;
+  return { hero, screens, wide, shoulder, timeline, pullEnd: aboutRise + 0.72, riseEnd: aboutRise + 1, arc: displays[1].width * 0.31 };
 }
 
 function blend(out: Pose, a: Pose, b: Pose, t: number) {
@@ -130,11 +120,12 @@ function blend(out: Pose, a: Pose, b: Pose, t: number) {
   out.shiftY = MathUtils.lerp(a.shiftY, b.shiftY, t);
 }
 export function sampleTour(tour: ReturnType<typeof fitTour>, p: number, out: Pose) {
-  const { hero, screens, wide, pullEnd, riseEnd, arc, shoulder } = tour;
+  const { hero, screens, wide, pullEnd, riseEnd, arc, shoulder, timeline } = tour;
+  const { holds, aboutRise } = timeline;
   let light = 1;
   let panel = -1;
-  if (p < HOLDS[0][0]) {
-    const t = ease((p - 0.08) / (HOLDS[0][0] - 0.08));
+  if (p < holds[0][0]) {
+    const t = ease((p - TOUR_START) / (holds[0][0] - TOUR_START));
     blend(out, hero, screens[0], t);
     // Quadratic Bezier carries the eye above and outside the left shoulder.
     out.eye
@@ -143,15 +134,15 @@ export function sampleTour(tour: ReturnType<typeof fitTour>, p: number, out: Pos
       .addScaledVector(shoulder, 2 * t * (1 - t))
       .addScaledVector(screens[0].eye, t * t);
     light = 1 - 0.37 * ease((t - 0.68) / 0.32);
-  } else if (p <= HOLDS[2][1]) {
-    const index = HOLDS.findIndex(([, end]) => p <= end);
-    const [start] = HOLDS[index];
+  } else if (p <= holds[2][1]) {
+    const index = holds.findIndex(([, end]) => p <= end);
+    const [start] = holds[index];
     if (p >= start) {
       blend(out, screens[index], screens[index], 0);
       panel = index;
       light = 0.63;
     } else {
-      const t = ease((p - HOLDS[index - 1][1]) / (start - HOLDS[index - 1][1]));
+      const t = ease((p - holds[index - 1][1]) / (start - holds[index - 1][1]));
       blend(out, screens[index - 1], screens[index], t);
       const arcAmount = Math.sin(Math.PI * t);
       out.eye.z += arc * arcAmount;
@@ -159,14 +150,13 @@ export function sampleTour(tour: ReturnType<typeof fitTour>, p: number, out: Pos
       light = 0.63 + 0.23 * arcAmount;
     }
   } else {
-    const t = ease((p - HOLDS[2][1]) / (pullEnd - HOLDS[2][1]));
+    const t = ease((p - holds[2][1]) / (pullEnd - holds[2][1]));
     blend(out, screens[2], wide, t);
     // The room brightens on the way out, then dims back under About.
-    light = (0.63 + 0.37 * t) * (1 - 0.35 * ease((p - ABOUT_RISE) / (riseEnd - ABOUT_RISE)));
+    light = (0.63 + 0.37 * t) * (1 - 0.35 * ease((p - aboutRise) / (riseEnd - aboutRise)));
   }
   // Pointer targets track the screen during arrival and departure. Only
   // settled monitors are added to the normal keyboard tab order.
-  const nearPanel =
-    panel >= 0 ? panel : HOLDS.findIndex(([start, end]) => p >= start - 0.021 && p <= end + 0.021);
+  const nearPanel = panel >= 0 ? panel : holds.findIndex(([start, end]) => p >= start - 0.1 && p <= end + 0.1);
   return { light, panel: nearPanel, settled: nearPanel >= 0 && panel === nearPanel };
 }

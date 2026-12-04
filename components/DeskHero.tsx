@@ -16,7 +16,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { projectData } from '@/lib/projects';
 import { hasWebGL } from '@/lib/webgl';
 import { CATEGORIES, tags } from './desk/screens';
-import { ABOUT_RISE, aboutOverlapStart, ease, FIRST_WORK, handover, toBeat, toPin, tourScreens } from './desk/timeline';
+import { ease, handover, TOUR_START, tourTimeline } from './desk/timeline';
 import type { ReportDeskLoad } from './desk/loading';
 import { deskDevicePreferences, type DeskQuality } from './desk/quality';
 
@@ -57,6 +57,8 @@ export default function DeskHero({
   const restoreTourFocus = useRef(false);
   const panels = useRef<(HTMLDivElement | null)[]>([]);
   const progress = useRef(0);
+  /** Where About starts rising (screens), from the current tour timing. */
+  const aboutRise = useRef(Infinity);
   const introStart = useRef<number | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [phone, setPhone] = useState(false);
@@ -158,16 +160,24 @@ export default function DeskHero({
       if (veil.current) veil.current.style.opacity = '0';
       return;
     }
-    const distance = () => Math.round(stage.current!.clientHeight * tourScreens(phone));
-    const overlap = aboutOverlapStart(phone);
+    // The timing depends on the stage height (each stop is one wheel
+    // notch in px), so it's re-read whenever ScrollTrigger refreshes.
+    let timeline = tourTimeline(stage.current!.clientHeight, phone);
+    const distance = () => {
+      timeline = tourTimeline(stage.current!.clientHeight, phone);
+      aboutRise.current = timeline.aboutRise;
+      return Math.round(stage.current!.clientHeight * timeline.end);
+    };
     const workAnchor = work.current!;
     const apply = (pin: number) => {
-      const p = toBeat(pin, phone);
+      // Progress in screens of scroll from the top of the pin.
+      const p = pin * timeline.end;
       progress.current = p;
-      intro.current!.style.opacity = String(1 - ease((p - 0.073) / 0.055));
+      intro.current!.style.opacity = String(1 - ease((p - TOUR_START + 0.01) / 0.25));
       // Only on change: setting it re-dirties the intro's style every frame.
-      if (intro.current!.inert !== p > 0.12) intro.current!.inert = p > 0.12;
+      if (intro.current!.inert !== p > 0.26) intro.current!.inert = p > 0.26;
       // The room darkens back as About rises over it.
+      const overlap = timeline.aboutRise / timeline.end;
       veil.current!.style.opacity = String(0.6 * ease((pin - overlap) / (1 - overlap)));
     };
     const pin = ScrollTrigger.create({
@@ -181,7 +191,7 @@ export default function DeskHero({
       refreshPriority: 1,
       onUpdate: (self) => apply(self.progress),
       onRefresh: (self) => {
-        workAnchor.style.top = (self.end - self.start) * toPin(FIRST_WORK, phone) + 'px';
+        workAnchor.style.top = ((self.end - self.start) * timeline.firstWork) / timeline.end + 'px';
         apply(self.progress);
       },
     });
@@ -315,7 +325,7 @@ export default function DeskHero({
               // scrolled away or About covers it, so bring the desk back.
               if (stage.current!.contains(event.relatedTarget as Node | null)) return;
               const box = stage.current!.getBoundingClientRect();
-              if (Math.abs(box.top) <= 1 && progress.current < ABOUT_RISE) return;
+              if (Math.abs(box.top) <= 1 && progress.current < aboutRise.current) return;
               if (window.__lenis) window.__lenis.scrollTo(root.current!, { immediate: true, force: true });
               else root.current!.scrollIntoView({ behavior: 'instant' });
             }}

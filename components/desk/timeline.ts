@@ -1,4 +1,4 @@
-/* The desk's timing without three.js: the scroll beats DeskHero pins against
+/* The desk's timing without three.js: the scroll DeskHero pins against
    and the power-on that follows the preloader. Kept apart from beats.ts so
    the page's first bundle doesn't carry three.js. */
 
@@ -8,24 +8,48 @@ export const ease = (v: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export const HOLDS = [
-  [0.2, 0.3],
-  [0.38, 0.48],
-  [0.56, 0.69],
-] as const;
-export const FIRST_WORK = (HOLDS[0][0] + HOLDS[0][1]) / 2;
-/** The beats above are timed against this much scroll, in screens. */
-export const BEAT_SCREENS = (phone: boolean) => (phone ? 4.4 : 4.8);
-/** About starts rising as the camera leaves the last monitor, so the
- *  pull-back and its entrance happen together (beat units). */
-export const ABOUT_RISE = HOLDS[2][1] + 0.012;
-/** The pin ends one screen after About starts rising: About then fills it. */
-export const tourScreens = (phone: boolean) => ABOUT_RISE * BEAT_SCREENS(phone) + 1;
-/** Pin progress (0-1) to beat progress, and back. */
-export const toBeat = (pin: number, phone: boolean) => (pin * tourScreens(phone)) / BEAT_SCREENS(phone);
-export const toPin = (beat: number, phone: boolean) => (beat * BEAT_SCREENS(phone)) / tourScreens(phone);
-/** Where About starts rising, in pin progress. */
-export const aboutOverlapStart = (phone: boolean) => toPin(ABOUT_RISE, phone);
+/* The tour's scroll, in screens (stage heights) from the top of the pin:
+   a short lead-in, about half a screen to the first monitor, a stop of one
+   wheel notch at each monitor (CSS px, so it doesn't grow with the screen;
+   a gentle swipe on phones), about 0.38 screens between monitors, then the
+   pull-back with About rising over it for the last screen. No snapping. */
+/** Scroll before the camera leaves the opening view. */
+export const TOUR_START = 0.04;
+const APPROACH = 0.48;
+const TRAVEL = 0.38;
+/** One wheel notch at each monitor (desktop), in CSS px. */
+const HOLD_PX = 110;
+/** Phones: a share of the screen, so a gentle swipe still reads it. */
+const HOLD_PHONE = 0.12;
+/** About starts rising this soon after the camera leaves the last monitor,
+ *  so the pull-back and its entrance happen together. Its lead-in shade
+ *  (34svh, globals.css) stays below the screen during the last stop. */
+const RISE_DELAY = 0.3;
+
+export interface Timeline {
+  /** Each monitor's stop, [start, end] in screens. */
+  holds: [number, number][];
+  /** The middle of the first stop: where the #showcase anchor lands. */
+  firstWork: number;
+  /** Where About starts rising. */
+  aboutRise: number;
+  /** The pin's length: one screen after About starts rising, so About
+   *  then fills it. */
+  end: number;
+}
+
+/** The tour's timing for a stage `height` CSS px tall. */
+export function tourTimeline(height: number, phone: boolean): Timeline {
+  const hold = phone ? HOLD_PHONE : HOLD_PX / Math.max(1, height);
+  const holds: [number, number][] = [];
+  let at = TOUR_START + APPROACH;
+  for (let i = 0; i < 3; i++) {
+    holds.push([at, at + hold]);
+    at += hold + TRAVEL;
+  }
+  const aboutRise = holds[2][1] + RISE_DELAY;
+  return { holds, firstWork: (holds[0][0] + holds[0][1]) / 2, aboutRise, end: aboutRise + 1 };
+}
 
 /* The handover, in seconds from the moment the preloader's bars start to
    come away (Preloader sets `handover.start`; DeskModel and the preloader's

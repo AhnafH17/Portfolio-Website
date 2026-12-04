@@ -4,20 +4,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useAccent } from '@/lib/palette';
-import { DeskScreen, loadDeskThumbnails, paintPoster, screenLayout, type ScreenState, type Thumbs } from './screens';
-import {
-  ease,
-  fitTour,
-  HOLDS,
-  introAt,
-  measureDisplays,
-  panelTransform,
-  pose,
-  sampleTour,
-  toPin,
-  tourScreens,
-} from './beats';
-import { INTRO_END } from './timeline';
+import { DeskScreen, loadDeskThumbnails, screenLayout, type ScreenState, type Thumbs } from './screens';
+import { ease, fitTour, introAt, measureDisplays, panelTransform, pose, sampleTour, tourTimeline } from './beats';
+import { INTRO_END, TOUR_START } from './timeline';
 
 export interface DeskBindings {
   progress: RefObject<number>;
@@ -112,12 +101,19 @@ function softGlow() {
   return texture;
 }
 
+/** Real-time length of the far/near morph (see DeskScreen.paintMorph). */
+const MORPH_MS = 600;
+
 interface LiveScreen {
   screen: DeskScreen;
   texture: THREE.CanvasTexture;
-  /** The far-view layout (paintPoster), mixed in by `far`. */
-  poster: THREE.CanvasTexture;
-  far: { value: number };
+  /** Far or near (poster or detailed UI), from the monitor's projected
+   *  size with hysteresis; null until the first frame measures it. */
+  near: boolean | null;
+  /** Morph progress, 0 (poster) to 1 (detailed UI); it runs in real time
+   *  towards `near` and always finishes, whatever the scroll does. */
+  morph: number;
+  morphAt: number;
   material: THREE.MeshBasicMaterial;
   /** Upload sources for patches: never uploaded themselves, so three
    *  copies them into the screen texture with texSubImage2D. */
@@ -151,6 +147,15 @@ function textureSizes(
     return Math.min(max, 2048, Math.max(phone ? 1536 : 1024, want));
   });
 }
+
+/** Near at this multiple of a monitor's opening-view size, far again
+ *  below FAR_AT (hysteresis). */
+const NEAR_AT = 1.06;
+const FAR_AT = 1.03;
+/** The monitor the camera heads for turns near this far (screens of
+ *  scroll) before its stop: on the first scroll for the first monitor,
+ *  on leaving the previous stop for the others. */
+const PULL = 0.46;
 
 export default function DeskModel({
   progress,
@@ -258,20 +263,24 @@ export default function DeskModel({
     };
   }, [source]);
   const tour = useMemo(
-    () => fitTour(prepared.scene, prepared.displays, size.width / size.height, phone),
+    () => fitTour(prepared.scene, prepared.displays, size.width / size.height, phone, tourTimeline(size.height, phone)),
     [prepared, size, phone]
   );
-  /** Distance LOD per monitor: the poster up to a little closer than the
-   *  opening view, the detailed UI from halfway to its hold onwards. */
+  /** Far/near switch per monitor, in px per layout unit: near once the
+   *  monitor has grown a little past its size in the opening view (early
+   *  on the approach, so the morph is done before the camera arrives), far
+   *  again only below a lower size, so it can't flicker at the boundary. */
   const lod = useMemo(() => {
     const opening = unitScale(prepared.displays, tour.hero, size.width, size.height, phone);
-    return opening.map((open, i) => {
-      const hold = unitScale(prepared.displays, tour.screens[i], size.width, size.height, phone)[i];
-      const from = open * 1.1;
-      return { from, to: Math.max(from * 1.3, open + (hold - open) * 0.5) };
-    });
+    return opening.map((open) => ({
+      near: open * NEAR_AT,
+      far: open * FAR_AT,
+    }));
   }, [prepared, tour, size, phone]);
-  const rigRef = useRef({ pose: pose(), corners: Array.from({ length: 4 }, () => new THREE.Vector3()) });
+  const rigRef = useRef({
+    pose: pose(),
+    corners: Array.from({ length: 4 }, () => new THREE.Vector3()),
+  });
   const fill = useRef<THREE.HemisphereLight>(null);
   const lamp = useRef<THREE.PointLight>(null);
   const wallGlow = useRef<THREE.MeshBasicMaterial>(null);
@@ -376,38 +385,35 @@ export default function DeskModel({
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.flipY = false;
       texture.anisotropy = gl.capabilities.getMaxAnisotropy();
-      const posterCanvas = paintPoster(i, phone, Math.min(longSides[i], 1536), accent, assets.thumbs);
-      const poster = new THREE.CanvasTexture(posterCanvas);
-      poster.colorSpace = THREE.SRGBColorSpace;
-      poster.flipY = false;
-      poster.anisotropy = texture.anisotropy;
-      const far = { value: 1 };
-      const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false, fog: false });
-      // Distance LOD: the poster and the detailed UI share the mesh and its
-      // UVs; `far` cross-fades between them (see animateScreens).
-      material.onBeforeCompile = (shader) => {
-        shader.uniforms.uPoster = { value: poster };
-        shader.uniforms.uFar = far;
-        shader.fragmentShader =
-          'uniform sampler2D uPoster;\nuniform float uFar;\n' +
-          shader.fragmentShader.replace(
-            '#include <map_fragment>',
-            '#ifdef USE_MAP\n diffuseColor *= mix(texture2D(map, vMapUv), texture2D(uPoster, vMapUv), uFar);\n#endif'
-          );
-      };
-      display.mesh.material = material;
       brightness.current[i] = meanLuminance(screen.canvas);
-      posterBrightness.current[i] = meanLuminance(posterCanvas);
-      return { screen, texture, poster, far, material, sources: new Map(), last: 0 };
+      // The far-view poster is the same canvas at morph 0; the first frame
+      // switches to the detailed UI at once if the camera is already close.
+      screen.paintMorph(0, now, screenState.current[i]);
+      posterBrightness.current[i] = meanLuminance(screen.canvas);
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        toneMapped: false,
+        fog: false,
+      });
+      display.mesh.material = material;
+      return {
+        screen,
+        texture,
+        near: null,
+        morph: 0,
+        morphAt: 0,
+        material,
+        sources: new Map(),
+        last: 0,
+      };
     });
     live.current = entries;
     painted.current = true;
     return () => {
       live.current = [];
-      entries.forEach(({ material, texture, poster }) => {
+      entries.forEach(({ material, texture }) => {
         material.dispose();
         texture.dispose();
-        poster.dispose();
       });
     };
   }, [assets, sizes, prepared, phone, accent, gl]);
@@ -432,9 +438,12 @@ export default function DeskModel({
       const entry = live.current[index];
       if (!entry) return null;
       const { screen } = entry;
-      // The far-view poster has no cards: the whole screen leads to the hold.
-      if (entry.far.value > 0.5) return { index, target: -1 };
-      return { index, target: screen.hit(hit.uv.x * screen.layout.w, hit.uv.y * screen.layout.h) };
+      // The poster, and the screen while it changes over, lead to the hold.
+      if (!entry.near || entry.morph < 1) return { index, target: -1 };
+      return {
+        index,
+        target: screen.hit(hit.uv.x * screen.layout.w, hit.uv.y * screen.layout.h),
+      };
     };
     // Controls layered over the stage keep their own clicks.
     const own = (event: Event) => {
@@ -503,11 +512,9 @@ export default function DeskModel({
       }
       if (button !== 0 || settledAt.current === hit.index) return true;
       // An empty part of a monitor: glide to that monitor's stop.
-      const [start, end] = HOLDS[hit.index];
+      const [start, end] = tourTimeline(stage.clientHeight, phone).holds[hit.index];
       const y =
-        root.getBoundingClientRect().top +
-        window.scrollY +
-        Math.round(stage.clientHeight * tourScreens(phone)) * toPin((start + end) / 2, phone);
+        root.getBoundingClientRect().top + window.scrollY + Math.round(stage.clientHeight * ((start + end) / 2));
       if (window.__lenis) window.__lenis.scrollTo(y, { duration: 1.6 });
       else window.scrollTo({ top: y, behavior: 'smooth' });
       return true;
@@ -570,10 +577,35 @@ export default function DeskModel({
    *  showing its far-view poster. While the camera moves only the monitor
    *  in focus keeps its rate, and at most one monitor repaints per frame
    *  (the most overdue), so uploads never stack up in one frame.
-   *  Only the patches that changed are copied into the texture. */
+   *  Only the patches that changed are copied into the texture.
+   *  Far/near: a monitor turns near once it has grown past NEAR_AT, far
+   *  again below FAR_AT; the morph between the two then plays in real
+   *  time, one monitor at a time, the one the camera heads for first. */
   const screenAreas = useRef<number[]>([0, 0, 0]);
+  /** Jump a monitor straight to its far/near state (one whole repaint). */
+  const snap = (entry: LiveScreen, state: ScreenState, now: number) => {
+    entry.morph = entry.near ? 1 : 0;
+    entry.screen.paintMorph(entry.morph, now / 1000, state);
+    entry.texture.needsUpdate = true;
+    entry.last = now;
+  };
+  /** One frame of a monitor's far/near morph, toward its state. */
+  const advance = (entry: LiveScreen, state: ScreenState, now: number) => {
+    const step = Math.min(now - entry.morphAt, 50) / MORPH_MS;
+    entry.morph = entry.near ? Math.min(1, entry.morph + step) : Math.max(0, entry.morph - step);
+    entry.screen.paintMorph(entry.morph, now / 1000, state);
+    entry.texture.needsUpdate = true;
+    entry.last = now;
+  };
   const animateScreens = (cam: THREE.Camera, power: number[], near: number) => {
     const now = performance.now();
+    // The monitor the camera is heading for or holding at, else -1: its
+    // morph goes first. The next one counts as soon as the camera leaves a
+    // stop.
+    const p = progress.current;
+    const { holds } = tour.timeline;
+    const heading = p < TOUR_START || p > holds[2][1] ? -1 : holds.findIndex(([, end]) => p <= end);
+    const waiting: number[] = [];
     // In focus: the monitor whose hold is near, else the largest one.
     const shown = screenAreas.current;
     const focus = near >= 0 ? near : shown.indexOf(Math.max(...shown));
@@ -609,21 +641,54 @@ export default function DeskModel({
           const unit =
             Math.hypot(((corner.x - topLeft.x) * size.width) / 2, ((corner.y - topLeft.y) * size.height) / 2) /
             entry.screen.layout.w;
-          const { from, to } = lod[i];
-          entry.far.value = 1 - ease((unit - from) / (to - from));
+          const { near, far } = lod[i];
+          const first = entry.near === null;
+          // The monitor the camera heads for turns near from the start of
+          // its approach, whatever its size, so its morph is done by the
+          // time the camera arrives.
+          const into = heading === i ? p - holds[i][0] : -Infinity;
+          const want = entry.near ? unit > far || into >= -0.5 : unit >= near || into >= -PULL;
+          if (want !== entry.near) {
+            entry.near = want;
+            // The morph brings the cards in: no second entrance on arrival.
+            if (entry.near && state.arrived === null && !first) state.arrived = 0;
+            if (first) snap(entry, state, now);
+          }
         }
       }
       const visible = !behind && maxX > -1 && minX < 1 && maxY > -1 && minY < 1;
       const area = ((Math.min(maxX, 1) - Math.max(minX, -1)) * (Math.min(maxY, 1) - Math.max(minY, -1))) / 4;
       sizes[i] = visible ? area : 0;
+      if (entry.morph !== (entry.near ? 1 : 0)) {
+        // Unseen, or reduced motion: switch at once.
+        if (!visible || entry.screen.still) snap(entry, state, now);
+        else waiting.push(i);
+        return;
+      }
       if (power[i] < 0.05 && !hoverChanged) return;
-      // The detailed UI isn't on screen while the poster covers it.
-      if (entry.far.value > 0.999 && !hoverChanged) return;
+      // The poster is static: nothing to repaint until the camera comes near.
+      if (entry.morph < 1) return;
       let fps = !visible ? 0 : area > 0.12 ? 30 : 8;
       if (moving && fps) fps = i === focus ? fps : 6;
       // Hover changes land on the next frame whatever the rate.
       if (hoverChanged) due.push({ entry, state, late: Infinity });
       else if (fps && now - entry.last >= 1000 / fps - 4) due.push({ entry, state, late: (now - entry.last) * fps });
+    });
+    // Far/near morph: one monitor at a time repaints whole every frame
+    // until it's done. It runs in real time, so stopping the scroll never
+    // leaves it half way; a reversal plays back from where it is. The one
+    // the camera is heading for goes first, others wait their turn.
+    if (waiting.length) {
+      const running = waiting.find((i) => live.current[i].morph > 0 && live.current[i].morph < 1);
+      // Others don't start until the one the camera heads for is done.
+      const ahead = heading >= 0 && waiting.includes(heading) ? heading : -1;
+      const free = heading < 0 || (live.current[heading]?.near && live.current[heading].morph === 1);
+      const i = running ?? (ahead >= 0 ? ahead : free ? waiting[0] : -1);
+      const entry = i >= 0 ? live.current[i] : null;
+      if (entry) advance(entry, screenState.current[i], now);
+    }
+    live.current.forEach((entry) => {
+      entry.morphAt = now;
     });
     if (moving && due.length > 1) {
       due.sort((a, b) => b.late - a.late);
@@ -665,7 +730,7 @@ export default function DeskModel({
       introEnded.current = true;
       performance.mark('desk-intro-end');
     }
-    const idle = 1 - ease((p - 0.08) / 0.03);
+    const idle = 1 - ease((p - TOUR_START) / 0.14);
     // The idle drift and breathing start from rest when the handover ends,
     // so the opening frames sit exactly under the drawing.
     const drift = seconds === null ? 0 : Math.max(0, seconds - INTRO_END);
@@ -703,12 +768,12 @@ export default function DeskModel({
       m.lightMapIntensity = m.userData.bounce * light;
     });
     lights.current.forEach((l, i) => {
-      const [start, end] = HOLDS[i];
-      const active = ease((p - start + 0.045) / 0.045) * (1 - ease((p - end) / 0.045));
+      const [start, end] = tour.timeline.holds[i];
+      const active = ease((p - start + 0.2) / 0.2) * (1 - ease((p - end) / 0.2));
       const exposure = Math.min(1, 0.22 + tourLight * 0.78 + active) * intro.screens[i];
       const material = model.displays[i].mesh.material as THREE.MeshBasicMaterial;
       material.color.setScalar(exposure);
-      const far = live.current[i]?.far.value ?? 0;
+      const far = 1 - (live.current[i]?.morph ?? 1);
       const glow = THREE.MathUtils.lerp(brightness.current[i], posterBrightness.current[i], far);
       if (l) l.intensity = (2 + glow * 16) * exposure * tourLight;
     });
