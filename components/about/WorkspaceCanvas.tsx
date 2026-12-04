@@ -28,7 +28,10 @@ import { ABOUT_STOPS, type AboutStop } from './stops';
 const MODEL_URL = '/models/about-workspace.glb';
 const LIFT_EASE = 7;        // higher = snappier rise/drop
 // The platforms and the core cube: each drifts on its own.
-const isLiftable = (name: string) => name.startsWith('PLT_') || name === 'CUBE_Core';
+// Platform nodes only: the exporter puts a platform's own mesh on an unnamed
+// child, which GLTFLoader names PLT_Desk_1 etc.; that one must move with its
+// platform, not drift on its own (its props would sink into it or float).
+const isLiftable = (name: string) => /^PLT_[A-Za-z]+$/.test(name) || name === 'CUBE_Core';
 const BASE_YAW = -0.18;     // the island's angle
 // Gentle up/down drift every platform does on its own.
 const DRIFT = 0.07;
@@ -51,7 +54,9 @@ const WORD_LAG = 0.6;
 const WORD_RISE = 26;       // px a word travels as it comes and goes
 // Room kept clear on each edge of the screen and beside the words, in px.
 // A subject fills 1 / stop.frame of what's left.
-const EDGE = { top: 92, bottom: 40, side: 40, gap: 32 };
+// `screen`: how close a subject framed past its margins (frame < 1) may come
+// to the very edge.
+const EDGE = { top: 92, bottom: 40, side: 40, sideTall: 12, gap: 32, screen: 10 };
 
 /* Red reads far darker to the eye than amber, teal or magenta, so a glow
    tuned on crimson blows the brighter palettes out. Scale glow + accent
@@ -75,6 +80,12 @@ function seeded(seed: number) {
 
 // How much the island's edges glow: enough to read the shapes, under bloom.
 const EDGE_GLOW = 0.28;
+/* The core stop is about the cube alone: on the way in, everything else
+   fades to this share of its light and glow (scroll-driven, so it comes back
+   on the way up). The core's own light dims less far: what it still
+   catches around the cube is the cube's glow. */
+const DIM_FLOOR = 0.05;
+const CORE_LIGHT_DIM = 0.7;
 
 /* Whether to draw. R3F's loop always runs (its `frameloop` prop is re-applied
    whenever the canvas re-renders, which it does on scroll, so switching the
@@ -94,19 +105,43 @@ interface Region { x0: number; x1: number; y0: number; y1: number }
 const smooth = (x: number) => x * x * (3 - 2 * x);
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
-/* Frames a box from `dir` so its on-screen outline fills `fill` of `region`
-   and is centred in it. Measured, not estimated: the box's corners are
-   projected and the camera moved until they land (a few rounds converge). */
-function fitBox(box: THREE.Box3, dirIn: THREE.Vector3, region: Region, fill: number, aspect: number): Pose {
+/* The corners of every mesh's own box under `root`, in world space: a much
+   tighter outline of the subject than the corners of one box around it all
+   (which, seen at an angle, framed a lot of empty air). */
+function outlinePoints(root: THREE.Object3D): THREE.Vector3[] {
+  const pts: THREE.Vector3[] = [];
+  const box = new THREE.Box3();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    box.copy(mesh.geometry.boundingBox!);
+    for (let k = 0; k < 8; k++) {
+      pts.push(new THREE.Vector3(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y,
+        k & 4 ? box.max.z : box.min.z).applyMatrix4(mesh.matrixWorld));
+    }
+  });
+  return pts;
+}
+
+/* Frames a subject (its outline points) from `dir` so its on-screen outline
+   fills `fill` of `region` and is centred in it. A fill over 1 may run into
+   the margins but never past `limit` (the region opened up to the screen's
+   edges on every side but the words'), sliding off centre if it must.
+   Measured, not estimated: the points are projected and the camera moved
+   until they land (a few rounds converge). */
+function fitPoints(corners: THREE.Vector3[], dirIn: THREE.Vector3, region: Region, limit: Region, fill: number, aspect: number): Pose {
   const cam = new THREE.PerspectiveCamera(FOV, aspect, 0.05, 400);
   const dir = dirIn.clone().normalize();
+  const box = new THREE.Box3().setFromPoints(corners);
   const focus = box.getCenter(new THREE.Vector3());
-  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new THREE.Vector3(
-    k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z));
   const vt = Math.tan(THREE.MathUtils.degToRad(FOV) / 2);
   let dist = box.getSize(new THREE.Vector3()).length() / (2 * vt);
-  const rw = (region.x1 - region.x0) * fill, rh = (region.y1 - region.y0) * fill;
-  const rcx = (region.x0 + region.x1) / 2, rcy = (region.y0 + region.y1) / 2;
+  const rw = Math.min((region.x1 - region.x0) * fill, limit.x1 - limit.x0);
+  const rh = Math.min((region.y1 - region.y0) * fill, limit.y1 - limit.y0);
+  const within = (c: number, lo: number, hi: number, half: number) => Math.min(Math.max(c, lo + half), hi - half);
+  const rcx = within((region.x0 + region.x1) / 2, limit.x0, limit.x1, rw / 2);
+  const rcy = within((region.y0 + region.y1) / 2, limit.y0, limit.y1, rh / 2);
   const p = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
   for (let round = 0; round < 16; round++) {
     cam.position.copy(focus).addScaledVector(dir, dist);
@@ -155,6 +190,9 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
     core: THREE.Object3D | null;
     glow: number;
     coreMat: THREE.MeshStandardMaterial | null;
+    // Everything that glows but the core, with its own glow (see DIM_FLOOR).
+    dimMats: { mat: THREE.MeshStandardMaterial; base: number }[];
+    dark: number;
   } | null>(null);
 
   useEffect(() => {
@@ -202,15 +240,29 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
     scene.traverse((obj) => {
       if (isLiftable(obj.name)) platforms.set(obj.name, { node: obj, baseY: obj.position.y, phase: platforms.size * 1.3 });
     });
+    const dimMats = new Map<THREE.MeshStandardMaterial, number>();
+    scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || under.has(mesh)) return;
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (!mat.emissive || mat === coreMat) return;
+      // The glow as set above (or as exported), read before any dimming.
+      if (mat.userData.glow === undefined || mat.name === 'MAT_Accent_Emissive') mat.userData.glow = mat.emissiveIntensity;
+      dimMats.set(mat, mat.userData.glow);
+    });
     modelRef.current = {
       platforms,
       core: scene.getObjectByName('CUBE_Core') ?? null,
       coreMat: coreMat as THREE.MeshStandardMaterial | null,
       glow: glowScale(accent.glow),
+      dimMats: Array.from(dimMats, ([mat, base]) => ({ mat, base })),
+      dark: -1,
     };
   }, [scene, accent]);
 
   const coreLightRef = useRef<THREE.PointLight>(null);
+  // The scene's other lights and their own intensities (found on the first frame).
+  const lightsRef = useRef<{ light: THREE.Light; base: number }[] | null>(null);
   const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3() }), []);
   const reduceMotion = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
   const posesRef = useRef<Pose[]>([]);
@@ -243,6 +295,7 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
     // far through the tour we are.
     const section = sectionRef.current;
     const poses = posesRef.current;
+    let dark = 0;
     if (section && poses.length) {
       const r = section.getBoundingClientRect();
       const span = Math.max(1, r.height - window.innerHeight);
@@ -253,6 +306,8 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
       // Leaving: the scene's bottom edge dissolves into Impacts.
       if (edgeRef.current) edgeRef.current.style.opacity = String(Math.min(1, Math.max(0, (vh - r.bottom) / (vh * 0.12))));
       const { i, t: u } = tourAt(p, poses.length);
+      // The move into the core stop (the last one) darkens the rest.
+      if (!reduceMotion && i === poses.length - 2) dark = u;
       if (!reduceMotion) {
         // The core's words clear before the cube flies into Impacts; the
         // first stop's come in as the section arrives.
@@ -280,6 +335,20 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
     }
     const model = modelRef.current;
     if (!model) return;
+    if (!lightsRef.current) {
+      const lights: { light: THREE.Light; base: number }[] = [];
+      state.scene.traverse((o) => {
+        const light = o as THREE.Light;
+        if (light.isLight && light !== coreLightRef.current) lights.push({ light, base: light.intensity });
+      });
+      lightsRef.current = lights;
+    }
+    if (dark !== model.dark) {
+      model.dark = dark;
+      const f = 1 - dark * (1 - DIM_FLOOR);
+      model.dimMats.forEach(({ mat, base }) => { mat.emissiveIntensity = base * f; });
+      lightsRef.current.forEach(({ light, base }) => { light.intensity = base * f; });
+    }
     const k = 1 - Math.exp(-LIFT_EASE * Math.min(dt, 0.05));
     model.platforms.forEach(({ node, baseY, phase }, name) => {
       // Staggered phases, so they rise and fall like a slow wave, not in unison.
@@ -296,7 +365,7 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
     const core = model.core;
     if (!core) return;
     core.visible = !coreHandoff.detached;
-    if (coreLightRef.current) coreLightRef.current.intensity = coreHandoff.detached ? 0 : coreLightRef.current.userData.base;
+    if (coreLightRef.current) coreLightRef.current.intensity = coreHandoff.detached ? 0 : coreLightRef.current.userData.base * (1 - CORE_LIGHT_DIM * dark);
     core.updateWorldMatrix(true, false);
     const c = core.localToWorld(tmp.a.set(0, CORE_EDGE / 2, 0));
     const top = core.localToWorld(tmp.b.set(0, CORE_EDGE, 0));
@@ -354,26 +423,42 @@ function Workspace({ sectionRef, veilRef, edgeRef, copyRef }: {
     if (root) { root.rotation.y = BASE_YAW; root.position.y = 0; }
     const moved = new Map<THREE.Object3D, number>();
     modelRef.current?.platforms.forEach(({ node, baseY }) => { moved.set(node, node.position.y); node.position.y = baseY; });
-    scene.updateMatrixWorld(true);
-    const box = new THREE.Box3();
+    // From the root down: the island's yaw, set just above, must be in the
+    // matrices before the subject is measured (scene.updateMatrixWorld alone
+    // kept the root's old matrix, so the first fit missed the yaw).
+    scene.updateWorldMatrix(true, true);
     const copy = copyRef.current?.getBoundingClientRect();
     const tall = window.matchMedia('(max-aspect-ratio: 9/10)').matches;
     // px -> normalised device coords
     const nx = (x: number) => (x / width) * 2 - 1, ny = (y: number) => 1 - (y / height) * 2;
+    // On a tall screen the subject takes the full width below the words.
+    const side = tall ? EDGE.sideTall : EDGE.side;
     posesRef.current = ABOUT_STOPS.map((stop: AboutStop, k) => {
       const node = stop.node ? scene.getObjectByName(stop.node) : null;
-      box.setFromObject(node ?? scene);
-      let x0 = EDGE.side, x1 = width - EDGE.side, y0 = EDGE.top;
+      let x0 = side, x1 = width - side, y0 = EDGE.top;
       const y1 = height - EDGE.bottom;
-      const say = saysRef.current[k]?.el.getBoundingClientRect();
-      if (say && copy && !reduceMotion) {
-        const l = say.left - copy.left, r = say.right - copy.left, b = say.bottom - copy.top;
-        if (tall) y0 = Math.max(y0, b + EDGE.gap);
-        else if (stop.side === 'left') x0 = Math.max(x0, r + EDGE.gap);
-        else x1 = Math.min(x1, l - EDGE.gap);
+      let lx0 = EDGE.screen, lx1 = width - EDGE.screen, ly0 = EDGE.screen;
+      const ly1 = height - EDGE.screen;
+      // Across: the words' ink (their spans, not the column they sit in), so
+      // the subject can come right up to a short title. Down: the block's
+      // own bottom (the spans move up and down as they come and go).
+      const say = saysRef.current[k];
+      const words = say?.words.map((w) => w.getBoundingClientRect()) ?? [];
+      if (say && words.length && copy && !reduceMotion) {
+        const l = Math.min(...words.map((w) => w.left)) - copy.left;
+        const r = Math.max(...words.map((w) => w.right)) - copy.left;
+        const b = say.el.getBoundingClientRect().bottom - copy.top;
+        if (tall) ly0 = y0 = Math.max(y0, b + EDGE.gap);
+        else if (stop.side === 'left') lx0 = x0 = Math.max(x0, r + EDGE.gap);
+        else lx1 = x1 = Math.min(x1, l - EDGE.gap);
       }
       const region = { x0: nx(x0), x1: nx(x1), y0: ny(y1), y1: ny(y0) };
-      return fitBox(box, new THREE.Vector3(...stop.dir), region, 1 / stop.frame, width / height);
+      const limit = { x0: nx(lx0), x1: nx(lx1), y0: ny(ly1), y1: ny(ly0) };
+      const pts = outlinePoints(node ?? scene);
+      // The core is framed with the air it rises into on its way to Impacts,
+      // so close up it still rises and hands over on screen.
+      if (stop.node === 'CUBE_Core') pts.push(...pts.map((pt) => pt.clone().setY(pt.y + CORE_RISE)));
+      return fitPoints(pts, new THREE.Vector3(...stop.dir), region, limit, 1 / stop.frame, width / height);
     });
     moved.forEach((y, node) => { node.position.y = y; });
     scene.updateMatrixWorld(true);

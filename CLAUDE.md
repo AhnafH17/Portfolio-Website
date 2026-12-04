@@ -88,7 +88,18 @@ Next.js 15 App Router, TypeScript, React 19. Personal portfolio for Ahnaf Hussai
 
 ### About Workspace Model (`about-workspace.glb`)
 - Rebuilt from scratch by `scripts/build-about-workspace.py` (run inside Blender; it only
-  touches the `AboutWorkspace` scene). References: `assets/references/about-workspace/`
+  touches the `AboutWorkspace` scene). References: `assets/references/about-workspace/`.
+  `export()` writes `assets/models-src/about-workspace.glb`; then run
+  `node scripts/optimize-models.mjs about-workspace` for the file the site loads
+- Platforms and labels: `PLT_Architecture` (ARCHITECTURE), `PLT_Leadership` (LEADERSHIP, was
+  PLT_Deployment), `PLT_Development` (label FRONTEND), `PLT_Growth` (GROWTH), `PLT_Desk`.
+  The three tour subjects carry what their words say, as props: `ARCH_Blueprint` (a system
+  diagram on a dot-grid sheet: client → API → services → DB/cache, lit connectors, a PLAN
+  FIRST title block), `LEAD_Team` (a lead figure with an accent collar out in front, four
+  in formation behind, all carrying blocks along a lane toward a LIVE sign), `FE_Board`
+  (a design-system board facing the front: type scale, buttons + input, colour swatches,
+  cards, a six-column grid with one tile snapping in; meshes only, frosted fills are
+  MAT_Glass)
 - Every glow shares ONE material, `MAT_Accent_Emissive`, so the palette recolours it at
   runtime (the site clones it for `CUBE_Core` and dims the shared one: only the core glows). No texture holds accent colour; the screen's accent marks are meshes
 - The exporter normalises emissive: colour is stored as a unit colour plus
@@ -99,7 +110,9 @@ Next.js 15 App Router, TypeScript, React 19. Personal portfolio for Ahnaf Hussai
   position.y lifts everything on it. Root node `AboutWorkspace`; front faces +Z in three.js
 - Each `PLT_*` mesh is single-material on purpose: GLTFLoader names a multi-material
   node's sub-meshes `PLT_Desk_1`, `_2`… which would match a `startsWith('PLT_')` check.
-  Seams/glow live in `TRIM_*` / `GLOW_*` children. Never name a non-platform `PLT_*`
+  Seams/glow live in `TRIM_*` / `GLOW_*` children. Never name a non-platform `PLT_*`.
+  The exporter still puts each platform's own mesh on an unnamed child (loaded as
+  `PLT_Desk_1`), so the site's drift only moves names matching `/^PLT_[A-Za-z]+$/`
 - `CUBE_Core` has a glowing child `CORE_Glow`; bridges, cube socket and under-desk
   glow are static (`BASE_Static`)
 - Metallic dark body reads flat black without an environment map — give the scene
@@ -107,7 +120,9 @@ Next.js 15 App Router, TypeScript, React 19. Personal portfolio for Ahnaf Hussai
   Khronos PBR Neutral to match)
 
 ### About Tour
-- Pinned, centred; the camera tours six stops as you scroll (`components/about/stops.ts`). Each stop's words are real HTML over the canvas (`.ab3-say`, no panel), on the side the structure leaves free (`side` per stop; phones: text band on top, structure below). The camera frames each structure into the free part of the screen, measured from where the words land. Text in/out is a pure function of scroll. No hover effects on the structures.
+- Pinned, centred; the camera tours six stops as you scroll (`components/about/stops.ts`). Each stop's words are real HTML over the canvas (`.ab3-say`, no panel), on the side the structure leaves free (`side` per stop; phones: text band on top, structure below). The camera frames each structure into the free part of the screen, measured from where the words' ink lands and from every mesh's own box (not one box round the subject). Text in/out is a pure function of scroll. No hover effects on the structures.
+- Stops: intro (the whole island, ~55–57% of the width on wide screens), who (`PLT_Desk`), systems (`ARCH_Blueprint`, from above), team (`LEAD_Team`), frontend (`FE_Board`, face-on), core (`CUBE_Core`, framed with the air it rises into so the hand-off stays on screen). `frame` under 1 lets a subject run into the screen margins, never into the words.
+- Core finale: the move into the core stop dims every other light and glow to 5% (lights, MAT_Label / MAT_Screen / shared accent emissive; the core's own light to 30%), a function of scroll, so it comes back on the way up. Its title has its own wider column and size (`.ab3-say--core`).
 - Reduced motion / no WebGL: the same HTML as a plain page.
 - Laptop → About is a stack-up: the laptop stays front-on with its code scrolling (no camera move to the keyboard, no Return key press), then `.ab3` rises over the pinned laptop scene (`margin-top:-100svh`); the laptop darkens and scales back by scroll and stops rendering once covered. The core stop's words clear, then the cube flies into Impacts.
 - Device scenes size the device to the resting camera's view (`restingView` in deviceModel.ts), never the live camera, so scrolling back up can't shrink it. Everything in the laptop/phone ending must be a function of scroll progress.

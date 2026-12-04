@@ -6,7 +6,9 @@ Run inside Blender (Text Editor or Blender MCP):
     p = r"I:/Self projects with AI/Portfolio/ZIP/Portfolio-Website/scripts/build-about-workspace.py"
     ns = {"__file__": p}; exec(compile(open(p).read(), p, "exec"), ns)
     ns["build"]()          # whole model; build(upto=N) stops after step N
-    ns["export"]()         # -> public/models/about-workspace.glb
+    ns["export"]()         # -> assets/models-src/about-workspace.glb
+    # then, in the repo: node scripts/optimize-models.mjs about-workspace
+    #                    (-> public/models/about-workspace.glb, the file the site loads)
 
 Everything is built in its own scene, "AboutWorkspace". A rebuild wipes and
 recreates only that scene's two collections, so other scenes in the file are
@@ -39,7 +41,7 @@ from mathutils import Euler, Matrix, Vector
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCREEN_PNG = os.path.join(REPO, "assets", "about-workspace", "screen-ui.png")
 SCREEN_JSON = os.path.join(REPO, "assets", "about-workspace", "screen-ui.json")
-GLB_OUT = os.path.join(REPO, "public", "models", "about-workspace.glb")
+GLB_OUT = os.path.join(REPO, "assets", "models-src", "about-workspace.glb")
 FONT_PATH = r"C:\Windows\Fonts\bahnschrift.ttf"
 
 SCENE_NAME = "AboutWorkspace"
@@ -629,7 +631,7 @@ def step_base():
     # recessed plinth under everything, so lifted platforms reveal a floor
     block(bm, -1.97, 1.97, -1.97, 1.97, 0.0, Z0, mat=RECESS, bevel=0.008, top=None, side=None)
 
-    # front-corner fillers either side of DEPLOYMENT / GROWTH
+    # front-corner fillers either side of LEADERSHIP / GROWTH
     block(bm, -2.0, -1.51, -1.92, -1.05, Z0, 0.42, ycuts=(-1.48,), zcuts=(0.24,), side=side,
           groove=GROOVE)
     block(bm, 1.55, 2.0, -1.9, -1.05, Z0, 0.40, ycuts=(-1.48,), zcuts=(0.23,), side=side,
@@ -655,7 +657,7 @@ def step_base():
     block(bm, -1.1, 1.1, -0.05, 1.28, Z0, DESK_Z0, mat=RECESS, top=None,
           xcuts=(-0.55, 0.0, 0.55), zcuts=(0.6,), side=(0.03, -0.01), side_mat=RECESS)
 
-    # courtyard floor in front of the desk, between ARCHITECTURE and DEVELOPMENT
+    # courtyard floor in front of the desk, between ARCHITECTURE and FRONTEND
     block(bm, -0.75, 0.73, -1.0, -0.08, Z0, 0.80, xcuts=(-0.38, 0.0, 0.38), ycuts=(-0.55,),
           zcuts=(0.43,), side=side, groove=GROOVE)
 
@@ -722,17 +724,19 @@ def place_text(bm, body, size, matrix, mat=LABEL, spacing=1.25, max_w=None):
 PLATFORMS = {
     "PLT_Architecture": dict(box=(-2.0, -0.8, -1.0, -0.2), top=1.12, label="ARCHITECTURE",
                              lx=-1.86, lz=0.95, xcuts=(-1.0,), ycuts=(-0.6,), zcuts=(0.78,),
-                             nodes=[(-1.02, -0.46, 0.15, 0.15, 0.17)]),
-    "PLT_Development": dict(box=(0.78, 2.0, -1.0, -0.2), top=1.06, label="DEVELOPMENT",
+                             nodes=[]),
+    "PLT_Development": dict(box=(0.78, 2.0, -1.0, -0.2), top=1.06, label="FRONTEND",
                             lx=0.97, lz=0.89, xcuts=(1.82,), ycuts=(-0.6,), zcuts=(0.72,),
-                            nodes=[(1.08, -0.5, 0.16, 0.16, 0.22), (1.76, -0.38, 0.11, 0.11, 0.12)]),
-    "PLT_Deployment": dict(box=(-1.46, -0.03, -2.0, -1.05), top=0.64, label="DEPLOYMENT",
+                            nodes=[]),
+    "PLT_Leadership": dict(box=(-1.46, -0.03, -2.0, -1.05), top=0.64, label="LEADERSHIP",
                            lx=-1.3, lz=0.49, xcuts=(-0.5,), ycuts=(-1.52,), zcuts=(0.33,),
-                           nodes=[(-0.4, -1.32, 0.14, 0.14, 0.16), (-1.18, -1.24, 0.1, 0.18, 0.1)]),
+                           nodes=[]),
     "PLT_Growth": dict(box=(0.03, 1.5, -2.0, -1.05), top=0.56, label="GROWTH",
                        lx=0.19, lz=0.42, xcuts=(0.8,), ycuts=(-1.52,), zcuts=(0.28,),
                        nodes=[(1.2, -1.28, 0.14, 0.14, 0.2)]),
 }
+# The three platforms the About tour stops at carry what their words say
+# (step_subjects); their old node boxes made way for it.
 SIDE_DEPTH = 0.006   # recess of side panels; labels sit just proud of it
 LABEL_SIZE = 0.12    # cut lines above are placed to keep each label on one panel
 
@@ -1247,7 +1251,7 @@ def step_detail():
     vent(base, "y", 1, 2.0, -1.72, 0.2, 0.36, 0.18)
 
     # platform sides (these parts go to the platforms' TRIM_ / GLOW_ children)
-    vent(get("PLT_Deployment"), "y", -1, -2.0, -0.27, 0.195, 0.3, 0.14)
+    vent(get("PLT_Leadership"), "y", -1, -2.0, -0.27, 0.195, 0.3, 0.14)
     hatch(get("PLT_Growth"), "y", -1, -2.0, 0.42, 0.17, 0.3, 0.13)
     vent(get("PLT_Growth"), "y", -1, -2.0, 1.15, 0.17, 0.4, 0.12)
     vent(get("PLT_Development"), "x", 1, 2.0, -0.8, 0.39, 0.24, 0.42)
@@ -1275,8 +1279,8 @@ def step_bridges():
     """Raised beams across the courtyard (static, part of BASE_Static).
 
     An L-beam leaves ARCHITECTURE's inner face, crosses toward the centre and
-    turns to the courtyard's front edge above DEPLOYMENT, standing on a lit
-    foot. A second beam runs from the centre to DEVELOPMENT, its top edge lit.
+    turns to the courtyard's front edge above LEADERSHIP, standing on a lit
+    foot. A second beam runs from the centre to FRONTEND (PLT_Development), its top edge lit.
     Each stops 1 cm short of the platform it points at, so lifting clears it.
     """
     b = get("BASE_Static")
@@ -1335,8 +1339,322 @@ def step_underglow():
     strip(b, -0.7, 0.7, -0.098, -0.088, 0.8, 0.806)            # floor glow line
 
 
+# ---------------------------------------------------------------- step 12: what each stop is about
+
+def top_text(bm, body, size, x, y, z, mat=LABEL, max_w=None, spacing=1.15):
+    """Flat text lying on a top face, read from the front (baseline along +X,
+    letters' tops toward +Y), centred on (x, y) at height z."""
+    t = text_bm(body, size, spacing)
+    xs = [v.co.x for v in t.verts]
+    ys = [v.co.y for v in t.verts]
+    w = max(xs) - min(xs)
+    if max_w and w > max_w:
+        bmesh.ops.scale(t, vec=(max_w / w,) * 3, verts=t.verts)
+        xs = [v.co.x for v in t.verts]
+        ys = [v.co.y for v in t.verts]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    for f in t.faces:
+        f.material_index = mat
+    bmesh.ops.translate(t, vec=(x - cx, y - cy, z), verts=t.verts)
+    merge(bm, t)
+    t.free()
+
+
+def flat_line(bm, pts, w=0.008, z=0.0, h=0.004, mat=ACCENT):
+    """Glowing connector lying on a surface: axis-aligned segments through pts."""
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        xa, xb = sorted((x0, x1))
+        ya, yb = sorted((y0, y1))
+        strip(bm, xa - w / 2, xb + w / 2, ya - w / 2, yb + w / 2, z, z + h, mat)
+
+
+def cone(bm, cx, cy, z0, z1, r0, r1, segs=12, mat=BODY):
+    t = bmesh.new()
+    m = Matrix.Translation((cx, cy, (z0 + z1) / 2))
+    try:
+        bmesh.ops.create_cone(t, cap_ends=True, cap_tris=False, segments=segs,
+                              radius1=r0, radius2=r1, depth=z1 - z0, matrix=m)
+    except TypeError:
+        bmesh.ops.create_cone(t, cap_ends=True, cap_tris=False, segments=segs,
+                              diameter1=r0, diameter2=r1, depth=z1 - z0, matrix=m)
+    for f in t.faces:
+        f.material_index = mat
+    merge(bm, t)
+    t.free()
+
+
+def ball(bm, cx, cy, cz, r, mat=BODY):
+    t = bmesh.new()
+    m = Matrix.Translation((cx, cy, cz))
+    try:
+        bmesh.ops.create_uvsphere(t, u_segments=12, v_segments=7, radius=r, matrix=m)
+    except TypeError:
+        bmesh.ops.create_uvsphere(t, u_segments=12, v_segments=7, diameter=r, matrix=m)
+    for f in t.faces:
+        f.material_index = mat
+    merge(bm, t)
+    t.free()
+
+
+# --- Systems Architecture: the system drawn before it is built. A blueprint
+# sheet on a grid, services laid out like a diagram (client -> API -> three
+# services -> data), joined by glowing connectors, and a title block that
+# says PLAN FIRST.
+
+ARCH_Z = 1.12 + 0.02           # top of the blueprint sheet on PLT_Architecture
+
+
+def step_architecture():
+    P = "PLT_Architecture"
+    bm = get("ARCH_Blueprint", parent=P, role="prop")
+    z = ARCH_Z
+    x0, x1, y0, y1 = -1.93, -0.87, -0.94, -0.26
+    block(bm, x0, x1, y0, y1, z - 0.02, z, mat=RECESS, bevel=0.006, top=None, side=None)
+    # dot grid (long thin lines shimmer as the camera moves), inside a border
+    d = 0.0035
+    gx = x0 + 0.05
+    while gx < x1 - 0.03:
+        gy = y0 + 0.05
+        while gy < y1 - 0.03:
+            strip(bm, gx - d / 2, gx + d / 2, gy - d / 2, gy + d / 2, z, z + 0.001, LABEL)
+            gy += 0.06
+        gx += 0.06
+    sweep(bm, [(x0 + 0.02, y0 + 0.02, z + 0.001), (x1 - 0.02, y0 + 0.02, z + 0.001),
+               (x1 - 0.02, y1 - 0.02, z + 0.001), (x0 + 0.02, y1 - 0.02, z + 0.001)],
+          0.005, 0.002, (0, 0, 1), closed=True, mat=LABEL)
+
+    def node(cx, cy, w, d, h, word):
+        block(bm, cx - w / 2, cx + w / 2, cy - d / 2, cy + d / 2, z, z + h, bevel=0.008,
+              top=None, side=None)
+        strip(bm, cx - w / 2 + 0.02, cx + w / 2 - 0.02, cy - d / 2 - 0.0035, cy - d / 2 + 0.002,
+              z + h * 0.35, z + h * 0.35 + 0.008)                            # lit status line
+        e, zt = 0.008, z + h + 0.001                                        # drawn box outline
+        xa, xb, ya, yb = cx - w / 2 + e, cx + w / 2 - e, cy - d / 2 + e, cy + d / 2 - e
+        sweep(bm, [(xa, ya, zt), (xb, ya, zt), (xb, yb, zt), (xa, yb, zt)], 0.004, 0.002,
+              (0, 0, 1), closed=True, mat=LABEL)
+        top_text(bm, word, 0.034, cx, cy, z + h + 0.0006, max_w=w - 0.03)
+
+    def store(cx, cy, r, h, word):
+        cylinder(bm, cx, cy, z, z + h, r, segs=20)
+        for zz in (z + h * 0.33, z + h * 0.66):                             # disk bands
+            cylinder(bm, cx, cy, zz - 0.003, zz + 0.003, r + 0.002, segs=20, mat=RECESS)
+        ring = arc(cx, cy, r - 0.008, r - 0.008, 0, 360, 24)[:-1]          # (x, _, y) points
+        sweep(bm, [(px, py, z + h + 0.001) for px, _, py in ring], 0.004, 0.002, (0, 0, 1),
+              closed=True, mat=LABEL)
+        top_text(bm, word, 0.03, cx, cy, z + h + 0.0006, max_w=r * 1.7)
+
+    yb, ym, yf = -0.40, -0.60, -0.80
+    node(-1.79, ym, 0.17, 0.13, 0.05, "CLIENT")
+    node(-1.53, ym, 0.15, 0.24, 0.08, "API")
+    for yy, word in ((yb, "AUTH"), (ym, "CORE"), (yf, "JOBS")):
+        node(-1.25, yy, 0.17, 0.12, 0.11, word)
+    store(-1.01, -0.49, 0.065, 0.13, "DB")
+    store(-1.01, -0.73, 0.055, 0.09, "CACHE")
+
+    # connectors: client -> API -> bus -> services -> bus -> stores
+    zc = z + 0.0008
+    flat_line(bm, [(-1.705, ym), (-1.605, ym)], z=zc)
+    flat_line(bm, [(-1.455, ym), (-1.375, ym)], z=zc)
+    flat_line(bm, [(-1.375, yb), (-1.375, yf)], z=zc)
+    for yy in (yb, yf):
+        flat_line(bm, [(-1.375, yy), (-1.335, yy)], z=zc)
+    flat_line(bm, [(-1.375, ym), (-1.335, ym)], z=zc)
+    flat_line(bm, [(-1.165, yb), (-1.115, yb), (-1.115, yf), (-1.165, yf)], z=zc)
+    flat_line(bm, [(-1.165, ym), (-1.115, ym)], z=zc)
+    flat_line(bm, [(-1.115, -0.49), (-1.075, -0.49)], z=zc)
+    flat_line(bm, [(-1.115, -0.73), (-1.065, -0.73)], z=zc)
+    for px, py in ((-1.375, ym), (-1.115, ym)):                            # junctions
+        strip(bm, px - 0.011, px + 0.011, py - 0.011, py + 0.011, zc, zc + 0.006)
+
+    # title block, bottom-left of the sheet, the way a drawing is signed off
+    tx0, tx1, ty0, ty1 = -1.91, -1.68, -0.92, -0.84
+    sweep(bm, [(tx0, ty0, z + 0.001), (tx1, ty0, z + 0.001), (tx1, ty1, z + 0.001),
+               (tx0, ty1, z + 0.001)], 0.004, 0.002, (0, 0, 1), closed=True, mat=LABEL)
+    strip(bm, tx0 + 0.014, tx0 + 0.03, (ty0 + ty1) / 2 - 0.008, (ty0 + ty1) / 2 + 0.008,
+          z, z + 0.003)
+    top_text(bm, "PLAN FIRST", 0.026, (tx0 + 0.04 + tx1) / 2, (ty0 + ty1) / 2, z + 0.0008,
+             max_w=tx1 - tx0 - 0.06)
+
+
+# --- Team Leadership: lead by doing. The lead walks out in front carrying
+# the same block as everyone, the team follows in formation, along a lit lane
+# toward a LIVE marker (the deploy it all ends in).
+
+LEAD_Z = 0.64                   # top of PLT_Leadership
+
+
+def figure(bm, x, y, z, s=1.0, lead=False):
+    """A stylised person (base, body, collar, head) holding a block overhead.
+    Light (MAT_Label) so the people read against the dark slab."""
+    cylinder(bm, x, y, z, z + 0.012 * s, 0.036 * s, segs=16, mat=BODY)
+    cone(bm, x, y, z + 0.012 * s, z + 0.118 * s, 0.032 * s, 0.017 * s, segs=14, mat=LABEL)
+    cylinder(bm, x, y, z + 0.112 * s, z + 0.124 * s, 0.026 * s, segs=14,
+             mat=ACCENT if lead else BODY)
+    ball(bm, x, y, z + 0.150 * s, 0.025 * s, mat=LABEL)
+    for sy in (-1, 1):                                                   # arms up
+        ya = y + sy * 0.024 * s
+        strip(bm, x - 0.006 * s, x + 0.006 * s, ya - 0.006 * s, ya + 0.006 * s,
+              z + 0.105 * s, z + 0.2 * s, LABEL)
+    c = 0.034 * s
+    block(bm, x - c, x + c, y - c, y + c, z + 0.198 * s, z + 0.198 * s + 2 * c, bevel=0.005,
+          top=(0.008, -0.003), top_mat=ACCENT if lead else LABEL, side=None)
+
+
+def step_leadership():
+    P = "PLT_Leadership"
+    bm = get("LEAD_Team", parent=P, role="prop")
+    z = LEAD_Z
+    yl = -1.51
+    # the lane, with chevrons pointing to where it goes
+    block(bm, -1.38, -0.34, yl - 0.07, yl + 0.07, z, z + 0.008, mat=RECESS, bevel=0.004,
+          top=None, side=None)
+    for xc in (-0.50, -0.43):
+        sweep(bm, [(xc - 0.022, yl + 0.035, z + 0.01), (xc + 0.012, yl, z + 0.01),
+                   (xc - 0.022, yl - 0.035, z + 0.01)], 0.009, 0.003, (0, 0, 1))
+    # LIVE marker at the lane's end: a post and a sign facing the viewer
+    mx, my = -0.24, -1.44
+    block(bm, mx - 0.018, mx + 0.018, my - 0.018, my + 0.018, z, z + 0.24, bevel=0.005,
+          top=None, side=None)
+    block(bm, mx - 0.12, mx + 0.12, my - 0.02, my + 0.0, z + 0.2, z + 0.31, bevel=0.006,
+          top=None, side=None)
+    fbox(bm, "y", -1, my - 0.02, mx - 0.108, mx + 0.108, z + 0.212, z + 0.298, -0.002, 0.001,
+         RECESS)
+    fbox(bm, "y", -1, my - 0.02, mx - 0.09, mx - 0.06, z + 0.24, z + 0.27, 0.0, 0.004, ACCENT)
+    place_text(bm, "LIVE", 0.05, Matrix.Translation((mx - 0.04, my - 0.0245, z + 0.232)),
+               max_w=0.13)
+    strip(bm, mx - 0.11, mx - 0.096, yl - 0.07, yl + 0.07, z + 0.008, z + 0.011)  # finish line
+
+    figure(bm, -0.66, yl, z + 0.008, 1.5, lead=True)
+    for fx, fy in ((-0.92, yl + 0.15), (-0.92, yl - 0.15), (-1.18, yl + 0.29), (-1.18, yl - 0.29)):
+        figure(bm, fx, fy, z, 1.25)
+
+
+# --- Frontend Standards: a design-system board facing the stop's camera,
+# showing the standard every project starts from: type scale, buttons and an
+# input, colour swatches, cards and the layout grid, one tile snapping in.
+
+FE_W, FE_H = 1.04, 0.64
+FE_M = Matrix.Translation((1.39, -0.6, 1.06 + 0.085)) @ Matrix.Rotation(math.radians(-10), 4, "X")
+FY = -0.003                     # board face (local y); marks stand proud of it
+
+
+def fe_rect(t, u0, u1, v0, v1, mat, y0=FY - 0.002, y1=FY):
+    strip(t, u0, u1, y0, y1, v0, v1, mat)
+
+
+def fe_outline(t, u0, u1, v0, v1, w=0.005, r=0.012, mat=LABEL, y=FY - 0.0015):
+    pts = rrect((u0 + u1) / 2, u1 - u0, v1 - v0, r, v0, segs=3)
+    sweep(t, [(px, y, pz) for px, pz in pts], w, 0.003, (0, 1, 0), closed=True, mat=mat)
+
+
+def fe_fill(t, u0, u1, v0, v1, mat, r=0.012, y=FY - 0.003):
+    pts = rrect((u0 + u1) / 2, u1 - u0, v1 - v0, r, v0, segs=3)
+    t.faces.new([t.verts.new((px, y, pz)) for px, pz in pts]).material_index = mat
+
+
+def fe_text(t, body, size, u, v, max_w=None, y=FY - 0.004):
+    place_text(t, body, size, Matrix.Translation((u, y, v)), max_w=max_w, spacing=1.12)
+
+
+def board(t):
+    hw = FE_W / 2
+    # stand: two legs behind, and the frame
+    for lx in (-0.36, 0.36):
+        block(t, lx - 0.02, lx + 0.02, 0.012, 0.05, -0.12, 0.05, bevel=0.005, top=None, side=None)
+    block(t, -hw, hw, 0.0, 0.03, 0.0, FE_H, bevel=0.01, top=None, side=None)
+    fe_rect(t, -hw + 0.02, hw - 0.02, 0.02, FE_H - 0.02, RECESS, y0=FY, y1=0.0)
+    strip(t, -hw + 0.06, hw - 0.06, -0.001, 0.0, 0.006, 0.012)            # lit foot line
+
+    # header
+    fe_text(t, "DESIGN SYSTEM", 0.03, -hw + 0.045, FE_H - 0.07, max_w=0.36)
+    for i, m in enumerate((LABEL, BODY, ACCENT)):
+        u = hw - 0.06 - i * 0.03
+        fe_fill(t, u - 0.009, u + 0.009, FE_H - 0.07, FE_H - 0.052, m, r=0.009)
+    fe_rect(t, -hw + 0.045, hw - 0.045, FE_H - 0.094, FE_H - 0.09, LABEL)
+
+    def caption(word, u, v):
+        fe_text(t, word, 0.02, u, v, max_w=0.2)
+
+    top0, top1 = 0.30, 0.50                     # upper row of modules
+    # type scale
+    ua = -hw + 0.045
+    caption("TYPE", ua, top1 - 0.005)
+    fe_text(t, "Aa", 0.12, ua, top0 + 0.065, max_w=0.16)
+    fe_text(t, "Heading", 0.042, ua + 0.15, top0 + 0.1, max_w=0.13)
+    fe_text(t, "Body text", 0.026, ua + 0.15, top0 + 0.06, max_w=0.11)
+    fe_text(t, "Caption", 0.018, ua + 0.15, top0 + 0.028, max_w=0.09)
+
+    # buttons + input
+    ub = -0.17
+    caption("BUTTONS", ub, top1 - 0.005)
+    fe_fill(t, ub, ub + 0.15, top0 + 0.115, top0 + 0.165, ACCENT, r=0.018)
+    fe_text(t, "PRIMARY", 0.022, ub + 0.028, top0 + 0.132, max_w=0.1, y=FY - 0.006)
+    fe_outline(t, ub + 0.17, ub + 0.32, top0 + 0.115, top0 + 0.165, r=0.018)
+    fe_text(t, "GHOST", 0.022, ub + 0.21, top0 + 0.132, max_w=0.1)
+    fe_outline(t, ub, ub + 0.32, top0 + 0.02, top0 + 0.08, r=0.01)
+    fe_rect(t, ub + 0.02, ub + 0.13, top0 + 0.044, top0 + 0.056, BODY)
+    fe_rect(t, ub + 0.145, ub + 0.149, top0 + 0.032, top0 + 0.068, ACCENT)  # caret
+
+    # colour swatches: accent, text, surface, and the outlined background
+    uc = 0.225
+    caption("COLOUR", uc, top1 - 0.005)
+    for i in range(4):
+        u = uc + i * 0.062
+        if i < 3:
+            fe_fill(t, u, u + 0.05, top0 + 0.05, top0 + 0.15, (ACCENT, LABEL, BODY)[i], r=0.01)
+        else:
+            fe_outline(t, u, u + 0.05, top0 + 0.05, top0 + 0.15, r=0.01)
+        fe_rect(t, u, u + 0.036, top0 + 0.02, top0 + 0.03, LABEL)
+
+    bot0, bot1 = 0.04, 0.25                     # lower row
+    # cards
+    caption("CARDS", ua, bot1 - 0.005)
+    for i in range(2):
+        u0 = ua + i * 0.235
+        u1 = u0 + 0.21
+        fe_outline(t, u0, u1, bot0, bot1 - 0.03, w=0.004, r=0.014)
+        fe_fill(t, u0 + 0.014, u1 - 0.014, bot0 + 0.075, bot1 - 0.045, GLASS, r=0.008,
+                y=FY - 0.0045)                                          # image, frosted
+        fe_rect(t, u0 + 0.014, u0 + 0.15, bot0 + 0.045, bot0 + 0.058, LABEL, y0=FY - 0.006,
+                y1=FY - 0.0035)
+        fe_rect(t, u0 + 0.014, u0 + 0.1, bot0 + 0.02, bot0 + 0.03, LABEL, y0=FY - 0.006,
+                y1=FY - 0.0035)
+        fe_fill(t, u1 - 0.04, u1 - 0.016, bot0 + 0.018, bot0 + 0.034, ACCENT, r=0.008,
+                y=FY - 0.0045)
+
+    # layout grid: six columns, the last slot waiting for the tile in front
+    ug0, ug1 = 0.0, hw - 0.045
+    caption("GRID", ug0, bot1 - 0.005)
+    n, gut = 6, 0.012
+    cw = (ug1 - ug0 - gut * (n - 1)) / n
+    for i in range(n):
+        u = ug0 + i * (cw + gut)
+        if i < n - 1:
+            fe_fill(t, u, u + cw, bot0, bot1 - 0.03, GLASS, r=0.004)
+        else:
+            fe_outline(t, u, u + cw, bot0, bot1 - 0.03, w=0.004, r=0.004, mat=ACCENT)
+    # the loose tile, just in front of its slot, about to snap in
+    u = ug0 + (n - 1) * (cw + gut)
+    block(t, u + 0.012, u + cw + 0.012, -0.075, -0.06, bot0 + 0.03, bot1, bevel=0.003,
+          top=None, side=None)
+    fe_outline(t, u + 0.016, u + cw + 0.008, bot0 + 0.034, bot1 - 0.004, w=0.003, r=0.004,
+               y=-0.0765)
+    strip(t, u + 0.02, u + cw + 0.004, -0.077, -0.075, bot1 - 0.035, bot1 - 0.025, LABEL)
+    strip(t, u + 0.02, u + cw - 0.01, -0.077, -0.075, bot1 - 0.055, bot1 - 0.047, LABEL)
+
+
+def step_frontend():
+    put(get("FE_Board", parent="PLT_Development", role="prop"), board, FE_M)
+
+
+def step_subjects():
+    step_architecture()
+    step_leadership()
+    step_frontend()
+
+
 STEPS = [step_base, step_platforms, step_desk, step_towers, step_panels, step_cube, step_glow,
-         step_screen, step_detail, step_bridges, step_underglow]
+         step_screen, step_detail, step_bridges, step_underglow, step_subjects]
 
 
 # ---------------------------------------------------------------- viewport
@@ -1382,7 +1700,7 @@ def build(upto=None):
         for d in list(store):
             if d.users == 0 and (d.name.startswith(("BASE_", "PLT_", "TOWER_", "PANEL_", "CUBE_",
                                                      "NODE_", "LABEL_", "DASH_", "DESK_", "SCREEN_",
-                                                     "AW_", "_txt"))):
+                                                     "AW_", "_txt", "ARCH_", "LEAD_", "FE_"))):
                 store.remove(d)
 
     mats = make_materials()

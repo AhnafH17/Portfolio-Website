@@ -1819,6 +1819,10 @@ footer span{color:var(--accent-glow)}
 }
 /* The name is the biggest thing in the section. */
 .ab3-say--who .ab3-say-title{ font-size:min(9rem, 7.4vw, calc(var(--col) / (var(--chars) * 0.86))); }
+/* The closing line stands alone beside the cube: a wider column, set as big
+   as its longest word lets it, and no taller than the screen allows. */
+.ab3-say--core{ --col:clamp(18rem, 46vw, 74rem); }
+.ab3-say--core .ab3-say-title{ font-size:min(9rem, 7.6vw, 13.5vh, calc(var(--col) / (var(--chars) * 0.86))); }
 .ab3-say-line{
   margin:1.1rem 0 0; max-width:28em; font-family:var(--font-body); font-weight:400;
   font-size:clamp(1.2rem, .95rem + .5vw, 1.9rem); line-height:1.5; color:#f2f0eb;
@@ -1845,6 +1849,8 @@ footer span{color:var(--accent-glow)}
   .ab3-say::before{ inset:-30% -12%; background:radial-gradient(closest-side, rgba(6,9,14,.82), rgba(6,9,14,.5) 62%, transparent); }
   .ab3-say-title{ font-size:min(3.6rem, 9vw, calc(var(--col) / (var(--chars) * 0.86))); }
   .ab3-say--who .ab3-say-title{ font-size:min(5rem, 14vw, calc(var(--col) / (var(--chars) * 0.86))); }
+  .ab3-say--core{ --col:calc(100vw - 2.5rem); }
+  .ab3-say--core .ab3-say-title{ font-size:min(5rem, 14vw, 9vh, calc(var(--col) / (var(--chars) * 0.86))); }
   .ab3-say-line{ margin-top:.75rem; font-size:1.06rem; }
   .ab3-say--who .ab3-say-line:first-of-type{ margin-top:.9rem; font-size:.82rem; }
   .ab3-say-chips{ margin-top:1rem; font-size:.8rem; }
@@ -1869,7 +1875,7 @@ footer span{color:var(--accent-glow)}
   .ab3-copy{ position:static; height:auto; margin:0; padding:3rem 6vw 5rem; max-width:60rem; }
   .ab3-say{ position:static; width:auto; height:auto; margin:0 0 3rem; opacity:1; }
   .ab3-say::before{ content:none; }
-  .ab3-say-title{ font-size:clamp(1.8rem, 4.4vw, 3.6rem); }
+  .ab3-say-title, .ab3-say--core .ab3-say-title{ font-size:clamp(1.8rem, 4.4vw, 3.6rem); }
   .ab3-say--who .ab3-say-title{ font-size:clamp(2.4rem, 7vw, 5.4rem); }
 }
 
