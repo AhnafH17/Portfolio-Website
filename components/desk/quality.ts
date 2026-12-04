@@ -12,9 +12,12 @@ export const DESK_BUDGETS = {
   light: { dpr: 1.6, environment: 64 },
 } satisfies Record<DeskQuality, { dpr: number; environment: number }>;
 
-/** Render scale while moving, as a fraction of the resting pixel ratio. */
-export const MOVE_SCALE_FLOOR = 0.6;
-export const MOVE_SCALE_STEPS = [1, 0.9, 0.8, 0.7, 0.6] as const;
+/** Render scale while moving, as a fraction of the resting pixel ratio.
+ *  Pinned at 1: lowering it blurred the monitor text for the whole camera
+ *  move. A device that can't keep up falls to an even half rate instead
+ *  (FramePacer), so the screens stay sharp at all times. */
+export const MOVE_SCALE_FLOOR = 1;
+export const MOVE_SCALE_STEPS = [1] as const;
 /** The resting pixel ratio comes back this long after the camera stops. */
 export const SETTLE_MS = 220;
 /** GPU time a full-scale frame may take before scale drops (ms). */
